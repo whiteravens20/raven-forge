@@ -18,6 +18,7 @@ import type { StorageEntry, StorageId } from '../src/shared/ipc-types';
 let tmp: string;
 let home: string;
 let secrets: number | null = 4;
+let localAppData: string | undefined;
 
 vi.mock('electron', () => ({
   app: {
@@ -55,12 +56,18 @@ beforeEach(async () => {
   await fs.mkdir(home, { recursive: true });
   secrets = 4;
   process.env.XDG_CACHE_HOME = path.join(tmp, 'xdg-cache');
+  // Where Windows keeps the updater's cache. A machine the launcher has
+  // updated itself on has a real one there, which no test here is about.
+  localAppData = process.env.LOCALAPPDATA;
+  process.env.LOCALAPPDATA = path.join(tmp, 'local-app-data');
   delete process.env.APPIMAGE;
   mod = await load();
 });
 
 afterEach(async () => {
   delete process.env.XDG_CACHE_HOME;
+  if (localAppData === undefined) delete process.env.LOCALAPPDATA;
+  else process.env.LOCALAPPDATA = localAppData;
   await fs.rm(tmp, { recursive: true, force: true });
 });
 
