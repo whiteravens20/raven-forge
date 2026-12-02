@@ -14,5 +14,252 @@
     "`reason` is an array of lines purely so long justifications stay readable in",
     "JSON."
   ],
-  "allow": []
+  "allow": [
+    {
+      "ghsa": "GHSA-25mm-r35j-6hgm",
+      "package": "tar",
+      "severity": "high",
+      "title": "node-tar UnpackSync never completes sync-stream extraction after any failing entry (PEND/UNPEND imbalance)",
+      "reason": [
+        "Build tooling only. tar 7 arrives through electron-builder: app-builder-lib",
+        "uses it, and so does node-gyp under @electron/rebuild. Nothing under",
+        "`dependencies` reaches it (`npm ls tar --omit=dev` is empty), so it is not in",
+        "the packaged app.",
+        "",
+        "Every advisory here needs a crafted archive to be unpacked or parsed. This",
+        "build unpacks two kinds and no other: electron-builder's own toolsets, each",
+        "checked against a checksum pinned in app-builder-lib before it is opened (the",
+        "nightly packaging run downloads none without one); and the Electron headers",
+        "node-gyp fetches when keytar is compiled, from the same server as the",
+        "SHASUMS256.txt they are checked against, a server the native build trusts",
+        "already. Both extract asynchronously; nothing here calls the synchronous",
+        "unpacker this advisory is about.",
+        "",
+        "tar 8.0.2 fixes all of them, and 8.0.0 all but GHSA-7c32-79xj-j3jp; inside",
+        "tar 7 only GHSA-ph3c-p786-j4rp is fixed, by 7.5.24. 8.0.2 was published",
+        "2026-11-28 and becomes installable under this repo's seven-day release-age",
+        "rule on 2026-12-05. Both parents still ask for tar ^7, so it goes in then as",
+        "an override, once electron-builder and node-gyp have been run with it, and",
+        "these entries are removed. The expiry is set so that they cannot outlive",
+        "that by more than a few days."
+      ],
+      "expires": "2026-12-08"
+    },
+    {
+      "ghsa": "GHSA-3wwj-8j6r-q339",
+      "package": "tar",
+      "severity": "high",
+      "title": "node-tar: Symlink containment bypass via chained symlinks lets tar.x() create links that resolve outside the extraction directory (regression since 7.5.5)",
+      "reason": [
+        "As for GHSA-25mm-r35j-6hgm above: tar is in build tooling only, and the",
+        "build unpacks no archive from outside its fixed sources. Fixed in tar",
+        "8.0.0, installable here from 2026-12-05."
+      ],
+      "expires": "2026-12-08"
+    },
+    {
+      "ghsa": "GHSA-4pf9-5fpx-xmr6",
+      "package": "tar",
+      "severity": "high",
+      "title": "node-tar: Symlink target escapes the extraction directory through an in-archive symlink chain",
+      "reason": [
+        "As for GHSA-25mm-r35j-6hgm above: tar is in build tooling only, and the",
+        "build unpacks no archive from outside its fixed sources. Fixed in tar",
+        "8.0.0, installable here from 2026-12-05."
+      ],
+      "expires": "2026-12-08"
+    },
+    {
+      "ghsa": "GHSA-6wwr-g865-f46r",
+      "package": "tar",
+      "severity": "high",
+      "title": "node-tar: Nested symlink target can escape node-tar extraction root",
+      "reason": [
+        "As for GHSA-25mm-r35j-6hgm above: tar is in build tooling only, and the",
+        "build unpacks no archive from outside its fixed sources. Fixed in tar",
+        "8.0.0, installable here from 2026-12-05."
+      ],
+      "expires": "2026-12-08"
+    },
+    {
+      "ghsa": "GHSA-72fp-85cc-g945",
+      "package": "tar",
+      "severity": "high",
+      "title": "node-tar crashes the process with an uncaught exception on a 4-byte zstd magic header when the Node runtime lacks native zstd",
+      "reason": [
+        "As for GHSA-25mm-r35j-6hgm above: tar is in build tooling only, and the",
+        "build unpacks no archive from outside its fixed sources. Fixed in tar",
+        "8.0.0, installable here from 2026-12-05."
+      ],
+      "expires": "2026-12-08"
+    },
+    {
+      "ghsa": "GHSA-7c32-79xj-j3jp",
+      "package": "tar",
+      "severity": "high",
+      "title": "node-tar: A small archive exhausts memory or CPU through path-reservation bookkeeping",
+      "reason": [
+        "As for GHSA-25mm-r35j-6hgm above: tar is in build tooling only, and the",
+        "build unpacks no archive from outside its fixed sources. Fixed in tar",
+        "8.0.2, installable here from 2026-12-05."
+      ],
+      "expires": "2026-12-08"
+    },
+    {
+      "ghsa": "GHSA-98v3-7xjr-fg83",
+      "package": "tar",
+      "severity": "high",
+      "title": "node-tar async extraction deadlocks permanently when an entry's linkpath is a hierarchical relative of its own path",
+      "reason": [
+        "As for GHSA-25mm-r35j-6hgm above: tar is in build tooling only, and the",
+        "build unpacks no archive from outside its fixed sources. Fixed in tar",
+        "8.0.0, installable here from 2026-12-05."
+      ],
+      "expires": "2026-12-08"
+    },
+    {
+      "ghsa": "GHSA-9hmx-4f52-v64x",
+      "package": "tar",
+      "severity": "high",
+      "title": "node-tar: Decompression within the ratio limit is buffered in memory without backpressure, and zero-size entries queue without bound",
+      "reason": [
+        "As for GHSA-25mm-r35j-6hgm above: tar is in build tooling only, and the",
+        "build unpacks no archive from outside its fixed sources. Fixed in tar",
+        "8.0.0, installable here from 2026-12-05."
+      ],
+      "expires": "2026-12-08"
+    },
+    {
+      "ghsa": "GHSA-ffhw-4r4q-5cwv",
+      "package": "tar",
+      "severity": "high",
+      "title": "node-tar: Global PAX extended header injects attacker-controlled linkpath into tar.Parser entries, bypassing strict-mode validation",
+      "reason": [
+        "As for GHSA-25mm-r35j-6hgm above: tar is in build tooling only, and the",
+        "build unpacks no archive from outside its fixed sources. Fixed in tar",
+        "8.0.0, installable here from 2026-12-05."
+      ],
+      "expires": "2026-12-08"
+    },
+    {
+      "ghsa": "GHSA-gvrf-jx37-rjv5",
+      "package": "tar",
+      "severity": "high",
+      "title": "node-tar: Symlink linkpath escape check is lexical: '..' after an in-archive symlink creates symlinks outside the extraction directory",
+      "reason": [
+        "As for GHSA-25mm-r35j-6hgm above: tar is in build tooling only, and the",
+        "build unpacks no archive from outside its fixed sources. Fixed in tar",
+        "8.0.0, installable here from 2026-12-05."
+      ],
+      "expires": "2026-12-08"
+    },
+    {
+      "ghsa": "GHSA-hqgx-p3r3-2cfg",
+      "package": "tar",
+      "severity": "high",
+      "title": "node-tar: SymbolicLink extraction escapes the extraction directory on non-Windows hosts via a backslash separator differential",
+      "reason": [
+        "As for GHSA-25mm-r35j-6hgm above: tar is in build tooling only, and the",
+        "build unpacks no archive from outside its fixed sources. Fixed in tar",
+        "8.0.0, installable here from 2026-12-05."
+      ],
+      "expires": "2026-12-08"
+    },
+    {
+      "ghsa": "GHSA-jmj2-9c5q-vw73",
+      "package": "tar",
+      "severity": "high",
+      "title": "node-tar: Symlink linkpath containment bypass via entry paths ending in '/.'",
+      "reason": [
+        "As for GHSA-25mm-r35j-6hgm above: tar is in build tooling only, and the",
+        "build unpacks no archive from outside its fixed sources. Fixed in tar",
+        "8.0.0, installable here from 2026-12-05."
+      ],
+      "expires": "2026-12-08"
+    },
+    {
+      "ghsa": "GHSA-mhqm-9wj8-w7r4",
+      "package": "tar",
+      "severity": "high",
+      "title": "node-tar: Symlink containment bypass via nested symlink + '..' (lexical linkpath check)",
+      "reason": [
+        "As for GHSA-25mm-r35j-6hgm above: tar is in build tooling only, and the",
+        "build unpacks no archive from outside its fixed sources. Fixed in tar",
+        "8.0.0, installable here from 2026-12-05."
+      ],
+      "expires": "2026-12-08"
+    },
+    {
+      "ghsa": "GHSA-mpg7-vg3p-wc3m",
+      "package": "tar",
+      "severity": "high",
+      "title": "node-tar: Newline injection in PAX extended-header records enables entry-attribute forgery (path overwrite → npm postinstall RCE on Windows)",
+      "reason": [
+        "As for GHSA-25mm-r35j-6hgm above: tar is in build tooling only, and the",
+        "build unpacks no archive from outside its fixed sources. Fixed in tar",
+        "8.0.0, installable here from 2026-12-05."
+      ],
+      "expires": "2026-12-08"
+    },
+    {
+      "ghsa": "GHSA-ph3c-p786-j4rp",
+      "package": "tar",
+      "severity": "high",
+      "title": "node-tar: Non-finite PAX size (Infinity) bypasses validation, causing extraction entry loss and an uncaught exception when re-packing",
+      "reason": [
+        "As for GHSA-25mm-r35j-6hgm above: tar is in build tooling only, and the",
+        "build unpacks no archive from outside its fixed sources. Fixed in tar",
+        "7.5.24, installable here from 2026-12-03."
+      ],
+      "expires": "2026-12-08"
+    },
+    {
+      "ghsa": "GHSA-qv2w-fc3h-pm27",
+      "package": "tar",
+      "severity": "high",
+      "title": "node-tar: Archive framing differential from PAX size still being applied to GNU/PAX meta entries via ReadEntry and related size/precedence inconsistencies",
+      "reason": [
+        "As for GHSA-25mm-r35j-6hgm above: tar is in build tooling only, and the",
+        "build unpacks no archive from outside its fixed sources. Fixed in tar",
+        "8.0.0, installable here from 2026-12-05."
+      ],
+      "expires": "2026-12-08"
+    },
+    {
+      "ghsa": "GHSA-rgjp-p5j7-w36x",
+      "package": "tar",
+      "severity": "high",
+      "title": "node-tar parses PAX extended headers by newline-splitting instead of length-delimiting, causing record dropping and forged-field injection",
+      "reason": [
+        "As for GHSA-25mm-r35j-6hgm above: tar is in build tooling only, and the",
+        "build unpacks no archive from outside its fixed sources. Fixed in tar",
+        "8.0.0, installable here from 2026-12-05."
+      ],
+      "expires": "2026-12-08"
+    },
+    {
+      "ghsa": "GHSA-wpwg-r92p-fjjh",
+      "package": "tar",
+      "severity": "high",
+      "title": "node-tar: Incomplete NUL-byte truncation in ustar, GNU, and PAX names causes name differentials and async crashes",
+      "reason": [
+        "As for GHSA-25mm-r35j-6hgm above: tar is in build tooling only, and the",
+        "build unpacks no archive from outside its fixed sources. Fixed in tar",
+        "8.0.0, installable here from 2026-12-05."
+      ],
+      "expires": "2026-12-08"
+    },
+    {
+      "ghsa": "GHSA-xm6h-2993-3ch9",
+      "package": "tar",
+      "severity": "high",
+      "title": "node-tar PathReservations.getDirs() quadratic memory amplification via unbounded symlink linkpath depth — uncatchable OOM process kill",
+      "reason": [
+        "As for GHSA-25mm-r35j-6hgm above: tar is in build tooling only, and the",
+        "build unpacks no archive from outside its fixed sources. Fixed in tar",
+        "8.0.0, installable here from 2026-12-05."
+      ],
+      "expires": "2026-12-08"
+    }
+  ]
 }
