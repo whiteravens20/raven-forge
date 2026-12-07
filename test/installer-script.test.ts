@@ -4,6 +4,18 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect } from 'vitest';
+import {
+  DATA_DIR_NAME,
+  DIR_CACHE,
+  DIR_CRASH_REPORTS,
+  DIR_JAVA,
+  DIR_LOADERS,
+  DIR_LOGS,
+  DIR_PROFILES,
+  FILE_AUTH,
+  FILE_PROFILES,
+  FILE_SETTINGS,
+} from '../src/shared/constants';
 
 /**
  * What `build/installer.nsh` must not do, read off the script itself.
@@ -197,5 +209,97 @@ describe('the installer’s folder page', () => {
 
     expect(of('Push').sort()).toEqual([...used].sort());
     expect(of('Pop')).toEqual(of('Push').reverse());
+  });
+});
+
+/**
+ * The data and the program's folder.
+ *
+ * An update removes the program's folder whole. Data that had been moved into
+ * it was deleted with it, so the installer now moves such data out first — by
+ * name, entry by entry, and that list is kept in three places: here twice, and
+ * in the launcher.
+ */
+describe('the data in the program’s folder', () => {
+  /** What moves with the data: `MOVABLE_NAMES` in src/core/config/data-root-move.ts. */
+  const entries = [
+    FILE_SETTINGS,
+    FILE_PROFILES,
+    FILE_AUTH,
+    DIR_PROFILES,
+    DIR_LOADERS,
+    DIR_JAVA,
+    DIR_CACHE,
+    DIR_LOGS,
+    DIR_CRASH_REPORTS,
+  ].sort();
+
+  const named = (lines: string[], macroName: string): string[] =>
+    lines
+      .filter((line) => line.startsWith(`!insertmacro ${macroName} `))
+      .map((line) => /"([^"]+)"/.exec(line)?.[1] ?? line);
+
+  it('is the list the launcher itself moves', async () => {
+    const source = await fs.readFile(path.join(root, 'src/core/config/data-root-move.ts'), 'utf-8');
+    const list = /const MOVABLE_NAMES = \[([^\]]+)\]/.exec(source)?.[1] ?? '';
+    expect(list.split(',').filter((name) => name.trim() !== '')).toHaveLength(entries.length);
+  });
+
+  it('is moved out entry for entry, and each one can be put back', async () => {
+    const lines = await macro('ravenForgeDataOutOfProgram');
+    expect(named(lines, 'ravenForgeCarry').sort()).toEqual(entries);
+    expect(named(lines, 'ravenForgeCarryBack').sort()).toEqual(entries);
+  });
+
+  it('is deleted by the same names when the player says to delete it', async () => {
+    const lines = await macro('deleteRavenForgeData');
+    const deleted = lines
+      .map((line) => /^(?:Delete|RMDir \/r) "\$\{DIR\}\\([^"*]+)"$/.exec(line)?.[1])
+      .filter((name): name is string => name !== undefined && !name.startsWith('.'));
+    expect(deleted.sort()).toEqual(entries);
+  });
+
+  it('goes to a folder named as the launcher names one', async () => {
+    const pkg = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf-8')) as {
+      name: string;
+    };
+    // APP_FILENAME is the package's name in this script.
+    expect(DATA_DIR_NAME).toBe(`${pkg.name}-data`);
+    const lines = await macro('ravenForgeDataOutOfProgram');
+    expect(lines).toContain('StrCpy $R6 "$R7\\${APP_FILENAME}-data"');
+  });
+
+  it('has its pointer rewritten only once every entry has gone across', async () => {
+    const lines = await macro('ravenForgeDataOutOfProgram');
+    const written = lines.findIndex((line) => line.startsWith('FileWriteUTF16LE /BOM '));
+    const lastCarried = lines.findLastIndex((line) =>
+      line.startsWith('!insertmacro ravenForgeCarry "'),
+    );
+    const firstPutBack = lines.findIndex((line) =>
+      line.startsWith('!insertmacro ravenForgeCarryBack "'),
+    );
+
+    expect(written).toBeGreaterThan(lastCarried);
+    expect(written).toBeLessThan(firstPutBack);
+    // In the form the launcher writes it: one line, marked.
+    expect(lines[written]).toBe('FileWriteUTF16LE /BOM $R7 "$R6$\\r$\\n"');
+  });
+
+  it('keeps the folder it read clear of electron-builder’s flag tests', async () => {
+    // They write to $R9, which is where the folder is held: see the top of
+    // this file.
+    for (const name of ['ravenForgeDataOutOfProgram', 'ravenForgeDataIsIn', 'ravenForgeCarry']) {
+      const flagTests = (await macro(name)).filter((line) => /\$\{is[A-Z]\w+\}/.test(line));
+      expect(flagTests, name).toEqual([]);
+    }
+  });
+
+  it('is moved out before a silent install does anything, and before pages lead on', async () => {
+    const silent = await macro('customInit');
+    expect(silent[0]).toBe('${If} ${Silent}');
+    expect(silent[1]).toBe('!insertmacro ravenForgeDataOutOfProgram');
+
+    const page = await macro('customPageAfterChangeDir');
+    expect(page).toContain('!insertmacro ravenForgeDataOutOfProgram');
   });
 });
