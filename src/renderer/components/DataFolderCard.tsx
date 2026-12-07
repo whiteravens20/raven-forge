@@ -188,6 +188,8 @@ function DataRootDialog({
         return t('dataRoot.problem.cannotRun');
       case 'notEmpty':
         return t('dataRoot.problem.notEmpty');
+      case 'insideProgram':
+        return t('dataRoot.problem.insideProgram');
       case 'noSpace':
         return t('dataRoot.problem.noSpace', {
           size: formatBytes(plan.bytesToMove),

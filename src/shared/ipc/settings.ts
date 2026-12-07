@@ -119,6 +119,8 @@ export type DataRootProblem =
   | 'cannotRun'
   /** Holds other files, and so does the folder the launcher would make in it. */
   | 'notEmpty'
+  /** Inside the folder Windows' installer keeps the program in, which every update empties. */
+  | 'insideProgram'
   /** Less free space than the move needs. */
   | 'noSpace'
   /** `RAVENFORGE_DATA_DIR` decides for this install. */

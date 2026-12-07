@@ -17,6 +17,7 @@ import { directorySize } from '../profiles/profile-manager';
 import { updaterCacheDir } from '../updater/update-cache';
 import { dataRootPointerFile } from './data-root';
 import { paths } from './paths';
+import { programLocation } from './program-location';
 import type { StorageEntry, StorageId, StorageReport } from '../../shared/ipc-types';
 
 /**
@@ -32,15 +33,6 @@ import type { StorageEntry, StorageId, StorageReport } from '../../shared/ipc-ty
  * of the launcher writes through, and a place added there without being added
  * here is the kind of omission a reader can at least catch.
  */
-
-/**
- * Where the program itself is. An AppImage is one file that mounts itself
- * somewhere temporary, so the file is the honest answer there.
- */
-function programLocation(): string {
-  if (process.env.APPIMAGE) return process.env.APPIMAGE;
-  return app.isPackaged ? path.dirname(app.getPath('exe')) : app.getAppPath();
-}
 
 /** Bytes at `target`, file or directory, or null when nothing is there. */
 async function sizeOf(target: string): Promise<number | null> {
