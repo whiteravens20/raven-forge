@@ -100,11 +100,11 @@ In the launcher folder, wherever the data is:
 
 And outside both:
 
-| Where                                                                                            | Contents                                                                         |
-| ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------- |
-| The system's credential store                                                                    | The Microsoft sign-in. See "Where credentials are kept".                         |
-| `%LOCALAPPDATA%\raven-forge-launcher-updater` (Windows), `~/.cache/raven-forge-launcher-updater` | The installer of a new launcher version, downloaded and waiting to be installed. |
-| Wherever the launcher is installed                                                               | The program itself. It writes nothing there.                                     |
+| Where                                                                                            | Contents                                                                                                                                                                                                                                              |
+| ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The system's credential store                                                                    | The Microsoft sign-in. See "Where credentials are kept".                                                                                                                                                                                              |
+| `%LOCALAPPDATA%\raven-forge-launcher-updater` (Windows), `~/.cache/raven-forge-launcher-updater` | What the launcher updates itself from: an update that was downloaded and is waiting to be installed and, on Windows, a copy of the installer of the version you have, which the next update is compared with so that only what changed is downloaded. |
+| Wherever the launcher is installed                                                               | The program itself. It writes nothing there.                                                                                                                                                                                                          |
 
 Versions up to 0.7.1 called the launcher folder `Raven Forge Launcher`. A newer
 version renames it on its first start and files the embedded browser's storage
