@@ -3,7 +3,10 @@
 # Installs the Windows build on the Windows this runs on and uses it the way a
 # player does: installed, started, installed over while it is open, updated
 # from the release before, uninstalled — without the installer's pages, as an
-# update runs it, and through them, as somebody at the machine does.
+# update runs it, and through them, as somebody at the machine does. Then once
+# more in a folder the player chose, where the data is kept beside the program
+# and not in the default folder: left there, and put inside the program's
+# folder, where an update used to delete it.
 #
 # The rest of what is known about the Windows build was seen on Linux, under
 # wine, and wine answers some of these questions in its own way or not at all:
@@ -67,6 +70,21 @@ $Data = @{
   Before = Join-Path $env:APPDATA 'Raven Forge Launcher'
 }
 $UpdaterCache = Join-Path $env:LOCALAPPDATA 'raven-forge-launcher-updater'
+
+# A folder a player gives the installer in place of the one it offers, the
+# folder the installer then makes for the program inside it, and the two
+# places the data has been in beside it: next to the program's folder, which
+# is where a first start puts it, and inside the program's folder, where
+# "Move…" in a build up to 0.9.2 let it go.
+$Chosen = Join-Path $env:USERPROFILE 'rf-chosen'
+$Program = Join-Path $Chosen 'raven-forge-launcher'
+$Beside = Join-Path $Chosen 'raven-forge-launcher-data'
+$Inside = Join-Path $Program 'raven-forge-launcher'
+$DataPointer = Join-Path $Data.Now 'data-root.txt'
+
+# What moves with the data, by name: MOVABLE_NAMES in
+# src/core/config/data-root-move.ts.
+$DataEntries = 'settings.json', 'profiles.json', 'auth.json', 'profiles', 'loaders', 'java', 'cache', 'logs', 'crash-reports'
 
 # The name keytar files the launcher's secrets under, one entry an account.
 $Vault = 'com.ravenforge.launcher'
@@ -150,8 +168,10 @@ namespace RavenForge {
     static extern IntPtr GetText(IntPtr window, uint message, IntPtr size, StringBuilder text, uint flags, uint milliseconds, out IntPtr copied);
     [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")]
     static extern IntPtr Send(IntPtr window, uint message, IntPtr wParam, IntPtr lParam, uint flags, uint milliseconds, out IntPtr answer);
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode)]
+    static extern IntPtr SetText(IntPtr window, uint message, IntPtr unused, string text, uint flags, uint milliseconds, out IntPtr answer);
 
-    const uint WM_GETTEXT = 0x000D, WM_COMMAND = 0x0111, BM_SETCHECK = 0x00F1, BM_CLICK = 0x00F5, SMTO_ABORTIFHUNG = 0x0002;
+    const uint WM_SETTEXT = 0x000C, WM_GETTEXT = 0x000D, WM_COMMAND = 0x0111, BM_SETCHECK = 0x00F1, BM_CLICK = 0x00F5, SMTO_ABORTIFHUNG = 0x0002;
 
     static string KindOf(IntPtr window) {
       var name = new StringBuilder(256);
@@ -215,6 +235,13 @@ namespace RavenForge {
     public static void Tick(IntPtr box, bool ticked) {
       IntPtr answer;
       Send(box, BM_SETCHECK, (IntPtr)(ticked ? 1 : 0), IntPtr.Zero, SMTO_ABORTIFHUNG, 2000, out answer);
+    }
+
+    // A field given its text the way a paste gives it: the field is told, and
+    // tells its dialog that it changed.
+    public static void Type(IntPtr field, string text) {
+      IntPtr answer;
+      SetText(field, WM_SETTEXT, IntPtr.Zero, text, SMTO_ABORTIFHUNG, 2000, out answer);
     }
   }
 }
@@ -377,6 +404,38 @@ function Expect-Removed {
   Expect (-not (Test-Path -LiteralPath $UpdaterCache)) "nor the updater's own copy of the installer"
 }
 
+# ── The data, somewhere else ─────────────────────────────────────────────────
+
+# The launcher's pointer to its data: one line, UTF-16 with a byte-order mark,
+# as src/core/config/data-root.ts writes it.
+function Set-DataPointer([string] $To) {
+  $marked = [byte[]] (0xFF, 0xFE) + [System.Text.Encoding]::Unicode.GetBytes("$To`r`n")
+  [System.IO.File]::WriteAllBytes($DataPointer, $marked)
+}
+
+# The folder the pointer names, or '' when there is no pointer.
+function Get-DataPointer {
+  if (-not (Test-Path -LiteralPath $DataPointer)) { return '' }
+  $raw = [System.IO.File]::ReadAllBytes($DataPointer)
+  return [System.Text.Encoding]::Unicode.GetString($raw, 2, $raw.Length - 2).Trim()
+}
+
+# The data carried from one folder to another and the pointer set to it, as
+# "Move…" in the launcher leaves things. The launcher's own move is not used:
+# an installed launcher opens no way in to press its buttons from outside,
+# which scene 2 holds it to. What is tried here is what an installer does with
+# the result.
+function Move-Data {
+  param([string] $From, [string] $To)
+  $null = New-Item -ItemType Directory -Force -Path $To
+  foreach ($entry in $DataEntries) {
+    $there = Join-Path $From $entry
+    if (Test-Path -LiteralPath $there) { Move-Item -LiteralPath $there -Destination (Join-Path $To $entry) }
+  }
+  if ($From -ne $Data.Now -and @(Get-ChildItem -LiteralPath $From -Force).Count -eq 0) { Remove-Item -LiteralPath $From }
+  Set-DataPointer $To
+}
+
 # ── The launcher ─────────────────────────────────────────────────────────────
 
 # Every process of the launcher: it is several, as any Electron program is.
@@ -489,6 +548,7 @@ function Stop-Launchers {
 # Install, Finish — is number 1 on every page.
 $Reply = @{ OK = 1; Cancel = 2; Yes = 6; No = 7 }
 $LeadsOn = 1
+$LeadsBack = 3
 
 # The two things an installer or an uninstaller may ask, by a piece of their
 # wording, in English and in Polish: whether to close a launcher that is open,
@@ -570,10 +630,17 @@ function Get-Page($Dialog) {
 # program has left. `-Answers` holds, for a piece of a question's wording, the
 # button to answer it with; a question that nothing there fits stops the run,
 # which is better than answering what nobody has read.
+#
+# `-Folder` is written into the folder page in place of what it offers. A
+# page that then comes up with its way on taken away is the installer refusing
+# that folder: what it says is kept, the way back is taken, and `-Instead` is
+# the folder given the second time.
 function Step-Through {
   param(
     [scriptblock] $Whose,
     [System.Collections.IDictionary] $Answers = @{},
+    [string] $Folder = '',
+    [string] $Instead = '',
     [bool] $RunAfter = $false,
     [string] $Pictures = '',
     [int] $Seconds = 600
@@ -583,6 +650,7 @@ function Step-Through {
   $met = [pscustomobject]@{
     Pages     = [System.Collections.Generic.List[string]]::new()
     Folder    = ''
+    Refusal   = ''
     Questions = [System.Collections.Generic.List[string]]::new()
     Rooms     = [System.Collections.Generic.List[int]]::new()
   }
@@ -625,6 +693,23 @@ function Step-Through {
     $button = if ($window) { @($window.Controls | Where-Object { $_.Kind -eq 'Button' -and $_.Id -eq $LeadsOn }) | Select-Object -First 1 } else { $null }
     $ready = $button -and $button.Shown -and $button.Enabled
 
+    if ($page -eq 'the welcome' -and $pressed.ContainsKey('the folder') -and $button -and $button.Shown -and -not $button.Enabled) {
+      if (-not $Instead) { throw 'the installer refuses the folder, and no other was given to try' }
+      $met.Pages.Add('the refusal')
+      $met.Refusal = (@($window.Controls | Where-Object { $_.Shown -and $_.Kind -eq 'Static' -and $_.Text }) | ForEach-Object Text) -join "`n"
+      if ($Pictures) { Save-Screen "$Pictures-$($met.Pages.Count)-the-refusal" }
+      $Folder = $Instead
+      $Instead = ''
+      $pressed.Remove('the folder')
+      Push-Button $window $LeadsBack
+      $back = Wait-Until {
+        $now = @(Get-Dialogs $ids | Where-Object { $_.Handle -eq $window.Handle })
+        $now.Count -eq 1 -and (Get-Page $now[0]) -eq 'the folder'
+      } 20
+      if (-not $back) { throw 'the refusal does not lead back to the folder page' }
+      continue
+    }
+
     if ($page -eq 'the work') {
       $worked = $true
       # An installer with a page after this one goes to it by itself when the
@@ -636,7 +721,13 @@ function Step-Through {
       if (-not $pressed.ContainsKey($page)) {
         $met.Pages.Add($page)
         if ($page -eq 'the folder') {
-          $met.Folder = (@($window.Controls | Where-Object { $_.Kind -eq 'Edit' -and $_.Id -eq 1019 }) | Select-Object -First 1).Text
+          $field = @($window.Controls | Where-Object { $_.Kind -eq 'Edit' -and $_.Id -eq 1019 }) | Select-Object -First 1
+          $met.Folder = $field.Text
+          if ($Folder) {
+            [RavenForge.Dialogs]::Type($field.Handle, $Folder)
+            # The installer reads the field as it changes.
+            Start-Sleep -Milliseconds 500
+          }
         }
         if ($page -eq 'the end') {
           foreach ($box in @($window.Controls | Where-Object { $_.Kind -eq 'Button' -and $_.Shown -and (($_.Style -band 0xF) -in 2, 3) })) {
@@ -745,7 +836,7 @@ function Save-Log([string] $Of, [string] $As) {
 
 # Before anything is touched: this deletes a launcher's data further down, and
 # must never meet data that is somebody's.
-$found = @($Folder.Now, $Folder.Before, $Data.Now, $Data.Before | Where-Object { Test-Path -LiteralPath $_ })
+$found = @($Folder.Now, $Folder.Before, $Data.Now, $Data.Before, $Chosen | Where-Object { Test-Path -LiteralPath $_ })
 if ($found.Count -gt 0 -or @(Get-Listed).Count -gt 0) {
   Write-Host "::error::a launcher or its data is already on this machine ($($found -join ', ')) — this check is for one that is thrown away"
   exit 2
@@ -1074,6 +1165,109 @@ try {
   Expect (Wait-Until { -not (Test-Path -LiteralPath $Folder.Now) -and @(Get-Listed).Count -eq 0 } 60 500) 'the uninstaller finishes'
   Expect-Removed -From $Folder.Now
   Expect (-not (Test-Path -LiteralPath $Data.Now)) 'answered no, it deletes the data folder'
+
+  # ── 14 ──
+  Scene 'In a folder the player chose, the data beside it, and updated'
+  $code = Invoke-Setup $Installer @('/S', "/D=$Program")
+  Expect ($code -eq 0) 'the installer, told where to put the program, ends well' "it ended with $code"
+  Expect-Installed -In $Program -NotIn $Folder.Now
+  # Told where the launcher is to be, a first start keeps the data there too:
+  # in a folder beside the program's, and not in the default one on the
+  # system drive, which the installer never mentioned.
+  $before = Get-Started $Beside
+  $launcher = Start-Launcher $Program
+  if (-not (Wait-Started $Beside $before)) { throw 'the launcher does not start on a data folder beside the program' }
+  Expect ((Get-DataPointer) -eq $Beside) 'started for the first time, it keeps its data beside the program' "it looks in '$(Get-DataPointer)'"
+  Expect (Test-Path -LiteralPath (Join-Path $Beside 'settings.json')) 'its settings are saved there'
+  Expect (-not (Test-Path -LiteralPath (Join-Path $Data.Now 'settings.json'))) 'and not in the default folder'
+  Expect (-not (Test-Path -LiteralPath (Join-Path $Program 'profiles'))) "nor in the program's own folder"
+  $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent (Join-Path $Beside $World))
+  Set-Content -LiteralPath (Join-Path $Beside $World) -Value 'a world'
+  # Updated while it is open, as in scene 8.
+  $before = Get-Started $Beside
+  $code = Invoke-Setup $Installer @('--updated', '/S', '--force-run')
+  Expect ($code -eq 0) 'the installer, run as the updater runs it, ends well' "it ended with $code"
+  Expect ($launcher.WaitForExit(5000)) 'having closed the launcher by itself'
+  Expect-Installed -In $Program -NotIn $Folder.Now
+  Expect (Wait-Started $Beside $before) 'the launcher comes back up on the same data'
+  Expect ((Get-DataPointer) -eq $Beside) 'which is still where the launcher looks for it' "it looks in '$(Get-DataPointer)'"
+  Expect (Test-Path -LiteralPath (Join-Path $Beside $World)) 'with the world in it'
+  Expect (-not (Test-Path -LiteralPath (Join-Path $Data.Now 'settings.json'))) 'and it has started nothing new in the default folder'
+  $launcher = Get-Launcher
+  if ($launcher) { Expect-Closed (Close-Launcher $launcher) }
+
+  # ── 15 ──
+  Scene "The data inside the program's folder, and updated"
+  # A build up to 0.9.2 took the program's folder for the data when it was
+  # picked in "Move…". The update that followed removed the folder whole, the
+  # data in it, and the launcher came back up on an empty default folder.
+  Move-Data $Beside $Inside
+  $before = Get-Started $Inside
+  $code = Invoke-Setup $Installer @('--updated', '/S', '--force-run')
+  Expect ($code -eq 0) 'the installer ends well' "it ended with $code"
+  Expect-Installed -In $Program -NotIn $Folder.Now
+  Expect (Test-Path -LiteralPath (Join-Path $Beside $World)) 'the world is beside the program, moved there before the folder was emptied'
+  Expect (-not (Test-Path -LiteralPath $Inside)) "and nothing of the data is left in the program's folder"
+  Expect ((Get-DataPointer) -eq $Beside) 'the launcher is told where the data went' "it looks in '$(Get-DataPointer)'"
+  Expect (Wait-Started $Beside $before) 'and comes up on it'
+  Expect (-not (Test-Path -LiteralPath (Join-Path $Data.Now 'settings.json'))) 'not on a new, empty default folder'
+  $launcher = Get-Launcher
+  if ($launcher) { Expect-Closed (Close-Launcher $launcher) }
+
+  # ── 16 ──
+  Scene 'The same with a file of the data in use'
+  # As when the game is still running out of it. The data cannot be moved
+  # then, and an installer that went on would delete it.
+  Move-Data $Beside $Inside
+  $held = [System.IO.File]::Open((Join-Path $Inside $World), 'Open', 'Read', 'None')
+  try {
+    $code = Invoke-Setup $Installer @('--updated', '/S')
+  } finally {
+    $held.Dispose()
+  }
+  Expect ($code -eq 2) 'the installer stops and says that it failed' "it ended with $code"
+  Expect (Test-Path -LiteralPath (Join-Path $Inside $World)) 'the world is where it was'
+  foreach ($entry in 'settings.json', 'profiles', 'logs') {
+    Expect (Test-Path -LiteralPath (Join-Path $Inside $entry)) "and so is $entry, put back"
+  }
+  Expect (-not (Test-Path -LiteralPath $Beside)) 'nothing is left beside the program'
+  Expect ((Get-DataPointer) -eq $Inside) 'the launcher still looks where the data is' "it looks in '$(Get-DataPointer)'"
+  Expect-Installed -In $Program -NotIn $Folder.Now
+  $code = Invoke-Setup $Installer @('--updated', '/S')
+  Expect ($code -eq 0) 'with the file let go, the installer ends well' "it ended with $code"
+  Expect (Test-Path -LiteralPath (Join-Path $Beside $World)) 'and the world is beside the program'
+  Expect ((Get-DataPointer) -eq $Beside) 'where the launcher looks for it' "it looks in '$(Get-DataPointer)'"
+
+  # ── 17 ──
+  Scene 'The installer, given the folder the data is in'
+  $code = Invoke-Setup $Installer @('/S', "/D=$Beside")
+  Expect ($code -eq 2) 'run without its pages, it stops and says that it failed' "it ended with $code"
+  Expect (-not (Test-Path -LiteralPath (Join-Path $Beside $ExeName))) 'having put no program in with the data'
+  Expect-Installed -In $Program -NotIn $Folder.Now
+  $setup = Start-Program @{ FilePath = $Installer }
+  $met = Step-Through -Whose { if ($setup.HasExited) { @() } else { @($setup.Id) } } -Folder $Beside -Instead $Chosen -Pictures 'installer-given-the-data-folder'
+  Expect-Pages $met 'the licence', 'for whom', 'the folder', 'the refusal', 'the folder', 'the end'
+  Expect ($met.Refusal.Contains($Beside)) 'through its pages, it says which folder holds the data' "it said: $(Format-Question $met.Refusal)"
+  Expect ($setup.ExitCode -eq 0) 'and ends well with the other folder' "it ended with $($setup.ExitCode)"
+  Expect (-not (Test-Path -LiteralPath (Join-Path $Beside $ExeName))) 'no program is in with the data'
+  Expect-Installed -In $Program -NotIn $Folder.Now
+  Expect (Test-Path -LiteralPath (Join-Path $Beside $World)) 'and the world is where it was'
+
+  # ── 18 ──
+  Scene 'Uninstalled from there, the moved data kept and then deleted'
+  $run = Start-Program @{ FilePath = (Join-Path $Program $UninstallerName) }
+  $met = Step-Through -Whose { Get-UninstallersAtWork $run } -Answers @{ $AsksToKeep = $Reply.Yes } -Pictures 'uninstaller-keeping-moved-data'
+  Expect ($met.Questions.Count -eq 1) 'the uninstaller asks one thing' "it asked $($met.Questions.Count)"
+  if ($met.Questions.Count -eq 1) { Expect-FolderNamed $met.Questions[0] $met.Rooms[0] $Beside }
+  Expect (Wait-Until { -not (Test-Path -LiteralPath $Program) -and @(Get-Listed).Count -eq 0 } 60 500) 'the uninstaller finishes'
+  Expect-Removed -From $Program
+  Expect (Test-Path -LiteralPath (Join-Path $Beside $World)) 'answered yes, it leaves the world where it was'
+  $code = Invoke-Setup $Installer @('/S', "/D=$Program")
+  Expect ($code -eq 0) 'installed again in the same folder, the installer ends well' "it ended with $code"
+  Expect (Invoke-Uninstall $Program @('--delete-app-data')) 'the uninstaller, told to take the data with it, finishes'
+  Expect-Removed -From $Program
+  Expect (-not (Test-Path -LiteralPath $Beside)) 'and the moved data is gone with it'
+  Expect (-not (Test-Path -LiteralPath $Data.Now)) "as is the launcher's own folder"
 } catch {
   $script:Failures.Add("the run stopped: $($_.Exception.Message)")
   Write-Host "::error::the run stopped: $($_.Exception.Message)"
