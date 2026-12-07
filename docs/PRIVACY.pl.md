@@ -61,7 +61,11 @@ Launcher zapisuje w dwóch folderach i zwykle jest to jeden i ten sam.
 
 **Folder danych** trzyma wszystko, co Twoje: profile razem ze światami,
 ustawienia, listę kont, logi i raporty z awarii. Dopóki go nie przeniesiesz,
-jest nim folder launchera. **Ustawienia → Dane → Przenieś…** przenosi go, gdzie
+jest nim folder launchera — z wyjątkiem systemu Windows, gdy w instalatorze
+wybierzesz folder dla programu: launcher przy pierwszym uruchomieniu trzyma
+wtedy dane w folderze obok folderu programu, o nazwie
+`raven-forge-launcher-data`. **Ustawienia → Dane** zawsze pokazują, który to
+folder. **Ustawienia → Dane → Przenieś…** przenosi go, gdzie
 chcesz — zwykle na inny dysk, bo pliki gry to gigabajty. Launcher przenosi
 całość, sprawdza kopię i dopiero wtedy usuwa oryginał; jeśli coś po drodze się
 nie uda, przywraca stan sprzed przenoszenia, a jeśli czegoś nie dało się usunąć

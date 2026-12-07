@@ -58,7 +58,10 @@ The launcher writes in two folders, and usually they are the same one.
 
 **The data folder** holds everything that is yours: profiles and their worlds,
 settings, the list of accounts, logs and crash reports. Until you move it, it is
-the launcher folder. **Settings → Data → Move…** puts it wherever you like —
+the launcher folder — except on Windows when you chose the program's directory
+in the installer: a first start then keeps the data in a folder beside the
+program's, named `raven-forge-launcher-data`. **Settings → Data** always shows
+which folder it is. **Settings → Data → Move…** puts it wherever you like —
 another drive, usually, since the game files run to gigabytes. The launcher
 carries all of it across, checks the copy, and only then removes the original;
 if anything fails on the way it puts things back as they were, and if something

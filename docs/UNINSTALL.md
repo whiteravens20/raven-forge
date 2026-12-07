@@ -13,8 +13,10 @@ bottom. It is the one thing no uninstaller on any platform will clean up for you
 
 ## Where the data lives
 
-The launcher has a folder of its own, and unless you moved your data that is
-where the data is too:
+The launcher has a folder of its own, and that is where the data is too —
+unless you moved your data, or chose the program's directory in the Windows
+installer, in which case the data is in `raven-forge-launcher-data` beside the
+program's folder:
 
 | Platform | The launcher folder                                  |
 | -------- | ---------------------------------------------------- |
@@ -35,7 +37,7 @@ since still has the old name.
 opens it, so you never have to find one by hand — as long as the launcher is
 still installed. Look there before you uninstall if you plan to keep anything.
 
-**Settings → Data → Move…** puts the data anywhere you like, as long as a program can be started from there — Java runs out of it, so a FAT32 drive is refused. All of it goes —
+**Settings → Data → Move…** puts the data anywhere you like, as long as a program can be started from there — Java runs out of it, so a FAT32 drive is refused — and as long as it is not the folder the program is installed in on Windows, which an update and an uninstall both remove with everything in it. All of it goes —
 the log and the crash reports included — and two things stay in the launcher
 folder: `browser/`, the embedded browser's own storage, and `data-root.txt`,
 one line naming where the data went. Moving changes nothing on Linux, where
