@@ -1,7 +1,8 @@
 // Copyright (C) 2026 White Ravens. AGPL-3.0-only with an additional term; see LICENSE and NOTICE.
 
 /**
- * Rasterise assets/icons/icon.svg into the bitmaps electron-builder needs.
+ * Make the bitmaps electron-builder needs: the icons from assets/icons/icon.svg,
+ * and the installer's side panels from two frames of the launcher's backdrop.
  *
  * Run with Electron, not node: `npm run icons`. There is no image toolchain on
  * the build machines, but Electron already ships a browser engine, so it is the
@@ -15,9 +16,10 @@
  * Outputs:
  *   assets/icons/icon.png          — 512×512, used by the Linux targets
  *   assets/icons/icon.ico          — 16/24/32/48/64/128/256, used by NSIS
- *   build/installer-sidebar.bmp    — 164×314, the NSIS welcome panel
+ *   build/installer-sidebar.bmp    — 164×314, down the side of the installer's last page
+ *   build/uninstaller-sidebar.bmp  — the same panel on the uninstaller's first and last
  */
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, nativeImage } = require('electron');
 const { readFile, writeFile } = require('node:fs/promises');
 const path = require('node:path');
 
@@ -25,6 +27,21 @@ const root = path.resolve(__dirname, '..');
 const SOURCE = path.join(root, 'assets', 'icons', 'icon.svg');
 const RENDER_SIZE = 1024;
 const ICO_SIZES = [16, 24, 32, 48, 64, 128, 256];
+
+/**
+ * The side panels, and the frame each is made from.
+ *
+ * A frame is the launcher's own backdrop as the running launcher draws it:
+ * the overworld it opens on for the installer, the mine for the uninstaller.
+ * Each is a narrow strip of the 1920×1080 scene, taken at four times
+ * the panel's size — the backdrop is React and CSS, which this script has no
+ * way to draw, so the frames are kept as pictures and only scaled here.
+ */
+const SIDEBAR = { width: 164, height: 314 };
+const SIDEBARS = [
+  { frame: 'sidebar-overworld.png', bmp: 'installer-sidebar.bmp' },
+  { frame: 'sidebar-cave.png', bmp: 'uninstaller-sidebar.bmp' },
+];
 
 /**
  * Pack PNGs into an .ico. Every entry is a full PNG rather than a BMP —
@@ -59,8 +76,8 @@ function buildIco(pngs) {
 }
 
 /**
- * Encode a NativeImage as a 24-bit BMP. NSIS will not take a PNG for the
- * welcome panel, and `nativeImage` cannot emit BMP — but `toBitmap()` hands
+ * Encode a NativeImage as a 24-bit BMP. NSIS will not take a PNG for its
+ * side panel, and `nativeImage` cannot emit BMP — but `toBitmap()` hands
  * back raw BGRA, and BMP is just a header in front of bottom-up BGR rows, so
  * the conversion is a few lines rather than an image dependency.
  */
@@ -167,17 +184,22 @@ async function main() {
   await writeFile(icoPath, buildIco(pngs));
   console.log(`[make-icons] wrote ${path.relative(root, icoPath)} (${ICO_SIZES.join(', ')})`);
 
-  // NSIS welcome panel: brand gradient with the mark centred in the upper half,
-  // which is where the installer's own text does not sit.
-  const sidebar = `<!doctype html><html><body style="margin:0;width:164px;height:314px;
-background:linear-gradient(160deg,#2b1a55 0%,#170f2e 55%,#0d0916 100%);
-display:flex;align-items:flex-start;justify-content:center;padding-top:56px;box-sizing:border-box">
-<img src="data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}" style="width:104px;height:104px">
-</body></html>`;
-  const sidebarImage = await render(sidebar, 164, 314);
-  const bmpPath = path.join(root, 'build', 'installer-sidebar.bmp');
-  await writeFile(bmpPath, toBmp(sidebarImage));
-  console.log(`[make-icons] wrote ${path.relative(root, bmpPath)} (164x314, 24-bit)`);
+  for (const { frame, bmp } of SIDEBARS) {
+    const framePath = path.join(root, 'assets', 'installer', frame);
+    const image = nativeImage.createFromPath(framePath);
+    const size = image.getSize();
+    // An unreadable file comes back as an empty image, not as an error, and a
+    // frame of another shape would be squeezed into the panel without a word.
+    if (image.isEmpty() || size.width * SIDEBAR.height !== size.height * SIDEBAR.width) {
+      throw new Error(
+        `${path.relative(root, framePath)} is ${size.width}x${size.height}: ` +
+          `a side panel needs a picture in the proportion ${SIDEBAR.width}:${SIDEBAR.height}`,
+      );
+    }
+    const bmpPath = path.join(root, 'build', bmp);
+    await writeFile(bmpPath, toBmp(image.resize({ ...SIDEBAR, quality: 'best' })));
+    console.log(`[make-icons] wrote ${path.relative(root, bmpPath)} (164x314, 24-bit)`);
+  }
 }
 
 // `render()` destroys each window when it is done, which on Linux would leave

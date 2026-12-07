@@ -11,7 +11,7 @@ Setting up a checkout, native toolchain included, is in [CONTRIBUTING.md](../CON
 | `npm run dist`         | Build + package installer (auto-detect platform)                 |
 | `npm run dist:win`     | Build + package NSIS installer (Windows)                         |
 | `npm run dist:linux`   | Build + package .deb + AppImage (Linux)                          |
-| `npm run icons`        | Rasterise `icon.svg` → `icon.png`, `icon.ico`, installer sidebar |
+| `npm run icons`        | Write `icon.png`, `icon.ico` and the installer's two side panels |
 | `npm run lint`         | Run ESLint over `src/` and `test/`                               |
 | `npm run lint:fix`     | Run ESLint with auto-fix                                         |
 | `npm run typecheck`    | TypeScript type checking (main, renderer, tests)                 |
@@ -25,9 +25,10 @@ Setting up a checkout, native toolchain included, is in [CONTRIBUTING.md](../CON
 
 Every target needs the app built first, which `npm run dist*` does for you.
 The app icons are committed, and generated from one drawing — run
-`npm run icons` after changing `assets/icons/icon.svg` (it writes `icon.png`,
-`icon.ico` and the NSIS sidebar bitmap; it needs a display, so on a headless
-box give it an X server), and commit what it wrote.
+`npm run icons` after changing `assets/icons/icon.svg` or a frame in
+`assets/installer/` (it writes `icon.png`, `icon.ico` and the two NSIS side
+panels; it needs a display, so on a headless box give it an X server), and
+commit what it wrote.
 
 ```bash
 # Linux — .deb + AppImage
