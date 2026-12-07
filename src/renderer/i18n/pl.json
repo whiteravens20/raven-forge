@@ -533,6 +533,7 @@
   "settings.trustedKeyConfirmLast": "Usunąć ostatni klucz? Podpis przestanie być wymagany od paczek spoza White Ravens.",
   "settings.dataFolder": "Folder danych",
   "settings.dataFolderHint": "Profile, mody, pliki gry, pobrane wersje Javy, logi i raporty z awarii. Po instalacji paczki to kilka gigabajtów. Pełna lista z rozmiarami jest poniżej.",
+  "settings.dataFolderHomeKeeps": "W folderze launchera, {home}, zostają dwie rzeczy, które nie są danymi i nie przenoszą się razem z nimi: pliki okna launchera (folder „browser”) i plik data-root.txt, w którym jest zapisane, gdzie są dane.",
   "settings.dataFolderChange": "Przenieś…",
   "settings.dataFolderRestore": "Wróć do domyślnego",
   "settings.dataFolderEnv": "Dla tej instalacji ustawia go RAVENFORGE_DATA_DIR, więc nie zmienisz go tutaj.",

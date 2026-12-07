@@ -515,6 +515,7 @@
   "settings.trustedKeyConfirmLast": "Remove the last key? Signatures will no longer be required of packs from outside White Ravens.",
   "settings.dataFolder": "Data folder",
   "settings.dataFolderHint": "Profiles, mods, game files, downloaded Java runtimes, logs and crash reports. Several gigabytes once a pack is installed. The full list, with sizes, is below.",
+  "settings.dataFolderHomeKeeps": "Two things stay in the launcher’s own folder, {home}, and do not move with the data: the launcher window’s files (the folder “browser”) and the file data-root.txt, which says where the data is.",
   "settings.dataFolderChange": "Move…",
   "settings.dataFolderRestore": "Back to the default",
   "settings.dataFolderEnv": "Set for this install by RAVENFORGE_DATA_DIR, so it cannot be changed here.",

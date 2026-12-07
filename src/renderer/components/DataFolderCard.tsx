@@ -78,6 +78,16 @@ export function DataFolderCard() {
 
       <p className="text-xs text-rf-text-muted">{t('settings.dataFolderHint')}</p>
 
+      {/* What is not in the folder named above, said where the folder is
+          named. A player who moved the data, or chose the program's folder in
+          the installer, found files of the launcher's still on the system
+          drive and took the move for one that had not finished. */}
+      {!isDefault && info.source !== 'env' && (
+        <p className="text-xs text-rf-text-secondary">
+          {t('settings.dataFolderHomeKeeps', { home: info.defaultPath })}
+        </p>
+      )}
+
       {/* Said about the folder in use, not only about one being chosen: a
           default under a Windows user name with a space or a Polish letter in
           it has the same problem, and moving is the cure for it. */}
@@ -287,11 +297,12 @@ function DataRootDialog({
               {/* What stays behind, said before the move and not found after
                   it. This line used to read "nothing is left in the old place",
                   over a folder that then kept a hundred megabytes. */}
-              {plan.action === 'move' && (
-                <p className="text-xs text-rf-text-muted">
-                  {t(plan.leavesHome ? 'dataRoot.staysHome' : 'dataRoot.staysNothing')}
-                </p>
-              )}
+              {plan.action === 'move' &&
+                (plan.leavesHome ? (
+                  <p>{t('dataRoot.staysHome')}</p>
+                ) : (
+                  <p className="text-xs text-rf-text-muted">{t('dataRoot.staysNothing')}</p>
+                ))}
               {plan.action === 'move' && plan.replacesDebris && (
                 <p className="text-xs text-rf-text-muted">{t('dataRoot.replacesDebris')}</p>
               )}
