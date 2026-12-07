@@ -25,7 +25,13 @@ import type {
 } from '../../shared/ipc-types';
 import { isLaunchInProgress } from '../minecraft/game-launcher';
 import { hasActiveJobs } from '../util/cancellation';
-import { dataRoot, dataRootSource, defaultDataRoot, writeDataRootPointer } from './data-root';
+import {
+  dataRoot,
+  dataRootSource,
+  defaultDataRoot,
+  isInside,
+  writeDataRootPointer,
+} from './data-root';
 import { OWNER_ONLY_FOLDER } from './app-home';
 import { installerFolder } from './program-location';
 
@@ -134,12 +140,6 @@ async function inventory(root: string, entries: string[]): Promise<Item[]> {
 }
 
 const totalSize = (items: Item[]): number => items.reduce((sum, item) => sum + item.size, 0);
-
-/** `true` when `child` is `parent` or sits inside it. */
-function isInside(child: string, parent: string): boolean {
-  const rel = path.relative(path.resolve(parent), path.resolve(child));
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
-}
 
 async function exists(target: string): Promise<boolean> {
   try {
