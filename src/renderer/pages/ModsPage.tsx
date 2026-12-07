@@ -335,6 +335,13 @@ export function ModsPage() {
     }));
   }, [profileVersion, profileLoader]);
 
+  // Browse opens on a list, not on an empty page that reads as a search that
+  // does not work: with no query Modrinth orders by popularity, so this is the
+  // most downloaded mods for the profile's version and loader.
+  useEffect(() => {
+    if (tab === 'browse' && !searched && !searching) handleSearch();
+  });
+
   if (!selectedProfile) {
     return (
       <div className="flex h-full items-center justify-center text-sm text-rf-text-muted">
@@ -588,10 +595,12 @@ export function ModsPage() {
         </div>
       ) : (
         <div className="space-y-2">
-          {results.length === 0 && !searching && (
+          {/* Not under a failed search: the banner above has said why the
+              list is empty, and "nothing matched" would say otherwise. */}
+          {results.length === 0 && search.error === null && (
             <p className="py-8 text-center text-sm text-rf-text-muted">
-              {!searched
-                ? t('mods.searchHint')
+              {searching || !searched
+                ? t('search.loading')
                 : filters.gameVersion
                   ? t('search.noResultsFiltered', { version: filters.gameVersion })
                   : t('search.noResults')}

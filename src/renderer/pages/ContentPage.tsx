@@ -162,6 +162,14 @@ export function ContentPage() {
     });
   };
 
+  // Browse opens on a list, not on an empty page that reads as a search that
+  // does not work: with no query Modrinth orders by popularity, so this is the
+  // most downloaded of the kind for the profile's version. Asked again after a
+  // kind switch, once its reset has emptied the list and the filters.
+  useEffect(() => {
+    if (tab === 'browse' && !searched && !searching) handleSearch();
+  });
+
   /**
    * Check the pack fits this profile's Minecraft version, then install it.
    *
@@ -455,10 +463,12 @@ export function ContentPage() {
             <Banner type="urgent">{search.error || t('content.searchFailed')}</Banner>
           )}
 
-          {results.length === 0 && !searching && (
+          {/* Not under a failed search: the banner above has said why the
+              list is empty, and "nothing matched" would say otherwise. */}
+          {results.length === 0 && search.error === null && (
             <p className="py-8 text-center text-sm text-rf-text-muted">
-              {!searched
-                ? t('content.browseHint')
+              {searching || !searched
+                ? t('search.loading')
                 : filters.gameVersion
                   ? t('search.noResultsFiltered', { version: filters.gameVersion })
                   : t('search.noResults')}

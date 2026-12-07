@@ -62,6 +62,15 @@ export function usePagedSearch() {
         setError(failureText(reply, ''));
       }
       setSearched(true);
+    } catch {
+      // The request never reached a handler that could answer it. Said like
+      // any other failure, and counted as an answer: a page that asks by
+      // itself while nothing has been searched would otherwise ask for ever.
+      if (mine !== generation.current) return;
+      current.current = null;
+      setList(EMPTY);
+      setError('');
+      setSearched(true);
     } finally {
       if (mine === generation.current) {
         busy.current = false;
