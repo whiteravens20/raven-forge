@@ -47,8 +47,19 @@ built fine and the launcher works in offline mode.
 
 ### Building the Windows installer from Linux
 
-electron-builder shells out to `signtool.exe` and `makensis.exe`, so it needs
-wine. Tested against **WineHQ stable 11.0** on Debian 12:
+**An installer built on Linux is for trying the installer out, never for
+anyone to install.** On Linux electron-builder compiles the script with the
+Linux `makensis` from its NSIS bundle, and in what that compiler produces
+`FileReadUTF16LE` reads nothing, without an error. The installer and the
+uninstaller then never see `data-root.txt`: the uninstaller behaves as though
+the data had never moved, and an update does not move data out of the
+program's folder before it empties that folder, so the data is deleted with
+it. The packaging and release jobs build the installer on a `windows-latest`
+runner, and releases have to stay built there.
+
+electron-builder writes the uninstaller by running an installer it has just
+compiled, under wine on Linux, so the build needs wine. Tested against
+**WineHQ stable 11.0** on Debian 12:
 
 ```bash
 sudo dpkg --add-architecture i386
@@ -65,8 +76,14 @@ WINEDLLOVERRIDES="mscoree,mshtml=" wineboot -u
 ```
 
 On Ubuntu use the matching `winehq-<codename>.sources` file from the same
-directory. The GitHub Actions release workflow sidesteps all of this by
-building the Windows target on a `windows-latest` runner.
+directory.
+
+The build leaves the Windows build of the native module `keytar` in
+`node_modules/keytar`. This puts the Linux one back:
+
+```bash
+npx electron-builder install-app-deps
+```
 
 ### The `.deb`'s dependency list
 
