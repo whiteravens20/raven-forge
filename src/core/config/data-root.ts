@@ -5,6 +5,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { app } from 'electron';
 import {
+  DATA_DIR_NAME,
   DIR_PROFILES,
   FILE_DATA_ROOT_POINTER,
   FILE_PROFILES,
@@ -12,6 +13,7 @@ import {
 } from '../../shared/constants';
 import type { DataRootSource } from '../../shared/ipc/settings';
 import { OWNER_ONLY_FOLDER } from './app-home';
+import { installerFolder } from './program-location';
 
 /**
  * Where the launcher keeps its data, and how that stops being the default.
@@ -45,6 +47,10 @@ import { OWNER_ONLY_FOLDER } from './app-home';
  * exists so a portable install can carry its data on the same stick as the
  * binary. With it set the home is that directory as well, so nothing at all is
  * written to the host machine.
+ *
+ * One pointer is written without anybody pressing "Move…": the one a first
+ * start writes when the player chose the program's folder in Windows'
+ * installer. See `besideChosenProgram`.
  */
 
 export const DATA_DIR_ENV = 'RAVENFORGE_DATA_DIR';
@@ -142,6 +148,78 @@ function isDirectory(dir: string): boolean {
   }
 }
 
+/** `true` when `child` is `parent` or sits inside it. */
+export function isInside(child: string, parent: string): boolean {
+  const rel = path.relative(path.resolve(parent), path.resolve(child));
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
+/**
+ * Where Windows' installer puts the program when nobody chooses: under the
+ * account's local application data, or under Program Files for an install made
+ * for everybody.
+ */
+function unchosenProgramFolders(): string[] {
+  return ['LOCALAPPDATA', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432']
+    .map((name) => process.env[name])
+    .filter((dir): dir is string => dir !== undefined && path.isAbsolute(dir));
+}
+
+/**
+ * Where a first start keeps the data when the player chose the program's
+ * folder, or null when it stays in the home.
+ *
+ * Somebody who tells the installer `D:\Games` has said where the launcher is
+ * to be, and the gigabytes then landed on the system drive all the same, in a
+ * folder the installer never mentioned. So a launcher that starts for the first
+ * time in a folder that was chosen keeps its data in a folder beside the
+ * program's — `D:\Games\raven-forge-launcher-data` — and points at it. Beside
+ * and never inside: the installer empties the program's own folder at every
+ * update (`installerFolder`).
+ *
+ * Only when there is nothing to lose and nothing to guess. Not where the home
+ * already holds data: an install made over an older one keeps what it has. Not
+ * where the folder beside the program already holds something, which on a
+ * computer with several accounts is another account's data. And not where that
+ * folder cannot be made. In each of those the home is used, as it always was,
+ * and "Move…" is still there.
+ */
+function besideChosenProgram(): string | null {
+  const program = installerFolder();
+  if (program === null) return null;
+  if (unchosenProgramFolders().some((unchosen) => isInside(program, unchosen))) return null;
+
+  const home = defaultDataRoot();
+  if (ROOT_MARKERS.some((marker) => fs.existsSync(path.join(home, marker)))) return null;
+
+  const beside = path.join(path.dirname(program), DATA_DIR_NAME);
+  try {
+    if (fs.readdirSync(beside).length > 0) return null;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return null;
+  }
+
+  // With the one folder in it that marks it as the launcher's: a pointer to a
+  // folder that holds nothing is taken for an unplugged drive.
+  const marker = path.join(beside, DIR_PROFILES);
+  try {
+    fs.mkdirSync(marker, { recursive: true });
+    fs.writeFileSync(dataRootPointerFile(), encodePointer(beside));
+  } catch {
+    // Nothing half-made is left to be found, and counted as somebody's, at the
+    // next start.
+    for (const dir of [marker, beside]) {
+      try {
+        fs.rmdirSync(dir);
+      } catch {
+        /* not there, or not empty and so not this function's */
+      }
+    }
+    return null;
+  }
+  return beside;
+}
+
 function resolve(): Resolved {
   if (resolved) return resolved;
 
@@ -170,7 +248,10 @@ function resolve(): Resolved {
     return resolved;
   }
 
-  resolved = { path: defaultDataRoot(), source: 'default' };
+  const beside = besideChosenProgram();
+  resolved = beside
+    ? { path: beside, source: 'pointer' }
+    : { path: defaultDataRoot(), source: 'default' };
   return resolved;
 }
 

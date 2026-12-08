@@ -23,6 +23,14 @@ export const DIR_BROWSER = 'browser';
 export const HOME_DIR_NAME = 'raven-forge-launcher';
 /** What that directory was called through 0.7.1, when Electron named it. */
 export const LEGACY_HOME_DIR_NAME = 'Raven Forge Launcher';
+/**
+ * The folder the launcher makes for its data inside a folder that holds other
+ * things. Not the home's name, which is also the name Windows' installer gives
+ * the program's folder: pointed at the same `D:Games`, the two used to land
+ * in one folder, and that folder is emptied at every update. build/installer.nsh
+ * spells the same name when it moves data out of the program's folder.
+ */
+export const DATA_DIR_NAME = `${HOME_DIR_NAME}-data`;
 
 // ── File names ────────────────────────────────────────────
 export const FILE_SETTINGS = 'settings.json';

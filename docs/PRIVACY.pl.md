@@ -61,7 +61,11 @@ Launcher zapisuje w dwóch folderach i zwykle jest to jeden i ten sam.
 
 **Folder danych** trzyma wszystko, co Twoje: profile razem ze światami,
 ustawienia, listę kont, logi i raporty z awarii. Dopóki go nie przeniesiesz,
-jest nim folder launchera. **Ustawienia → Dane → Przenieś…** przenosi go, gdzie
+jest nim folder launchera — z wyjątkiem systemu Windows, gdy w instalatorze
+wybierzesz folder dla programu: launcher przy pierwszym uruchomieniu trzyma
+wtedy dane w folderze obok folderu programu, o nazwie
+`raven-forge-launcher-data`. **Ustawienia → Dane** zawsze pokazują, który to
+folder. **Ustawienia → Dane → Przenieś…** przenosi go, gdzie
 chcesz — zwykle na inny dysk, bo pliki gry to gigabajty. Launcher przenosi
 całość, sprawdza kopię i dopiero wtedy usuwa oryginał; jeśli coś po drodze się
 nie uda, przywraca stan sprzed przenoszenia, a jeśli czegoś nie dało się usunąć
@@ -103,11 +107,11 @@ W folderze launchera, gdziekolwiek są dane:
 
 I poza oboma:
 
-| Gdzie                                                                                            | Zawartość                                                             |
-| ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------- |
-| Systemowy magazyn poświadczeń                                                                    | Logowanie Microsoft. Patrz „Gdzie leżą poświadczenia”.                |
-| `%LOCALAPPDATA%\raven-forge-launcher-updater` (Windows), `~/.cache/raven-forge-launcher-updater` | Instalator nowej wersji launchera, pobrany i czekający na instalację. |
-| Tam, gdzie launcher jest zainstalowany                                                           | Sam program. Niczego tam nie zapisuje.                                |
+| Gdzie                                                                                            | Zawartość                                                                                                                                                                                                                                     |
+| ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Systemowy magazyn poświadczeń                                                                    | Logowanie Microsoft. Patrz „Gdzie leżą poświadczenia”.                                                                                                                                                                                        |
+| `%LOCALAPPDATA%\raven-forge-launcher-updater` (Windows), `~/.cache/raven-forge-launcher-updater` | To, z czego launcher się aktualizuje: pobrana aktualizacja, która czeka na instalację, a w systemie Windows także kopia instalatora wersji, którą masz — następna aktualizacja jest z nią porównywana, żeby pobrać tylko to, co się zmieniło. |
+| Tam, gdzie launcher jest zainstalowany                                                           | Sam program. Niczego tam nie zapisuje.                                                                                                                                                                                                        |
 
 Wersje do 0.7.1 nazywały folder launchera `Raven Forge Launcher`. Nowsza wersja
 przy pierwszym starcie zmienia mu nazwę i odkłada pliki wbudowanej przeglądarki

@@ -12,8 +12,10 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
  * a move that stops half-way and leaves the data in two places, a copy that
  * loses the 0600 on `auth.json`, a pointer at an unplugged drive answered by
  * silently starting empty, a half-finished target mistaken for a folder used
- * before, and a folder full of somebody's other files that the launcher's data
- * is poured into — and that the uninstaller would then delete whole.
+ * before, a folder full of somebody's other files that the launcher's data
+ * is poured into — and that the uninstaller would then delete whole — and the
+ * data moved into the folder the program is installed in, which the next
+ * update empties.
  */
 
 let userData: string;
@@ -29,6 +31,8 @@ let failCopyAt: string | null = null;
 let failRemoveAt: string | null = null;
 /** Under this directory no program can be started, as on a FAT32 drive. */
 let programsRefusedUnder: string | null = null;
+/** The folder Windows' installer keeps the program in, when a test has one. */
+let installedIn: string | null = null;
 
 vi.mock('electron', () => ({
   app: { getPath: () => userData },
@@ -41,6 +45,9 @@ vi.mock('../src/core/minecraft/game-launcher', () => ({
 }));
 vi.mock('../src/core/util/cancellation', () => ({
   hasActiveJobs: () => jobs,
+}));
+vi.mock('../src/core/config/program-location', () => ({
+  installerFolder: () => installedIn,
 }));
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
@@ -168,6 +175,7 @@ beforeEach(async () => {
   failCopyAt = null;
   failRemoveAt = null;
   programsRefusedUnder = null;
+  installedIn = null;
   delete process.env[DATA_DIR_ENV];
   reloadDataRoot();
 });
@@ -270,6 +278,101 @@ describe('resolving the root', () => {
     expect(dataRootUnavailable()).toBe(mountPoint);
   });
 
+  /**
+   * A first start in a folder the player gave Windows' installer.
+   *
+   * The installer was told `D:\Games` and the gigabytes went to the system
+   * drive all the same. Now they go beside the program — and only then, and
+   * only when nothing is there to lose.
+   */
+  describe('on a first start where the player chose the program’s folder', () => {
+    let localAppData: string | undefined;
+    let games: string;
+    let program: string;
+    let beside: string;
+
+    beforeEach(async () => {
+      localAppData = process.env.LOCALAPPDATA;
+      process.env.LOCALAPPDATA = path.join(tmp, 'Local');
+      games = path.join(tmp, 'Games');
+      program = path.join(games, 'raven-forge-launcher');
+      installedIn = program;
+      beside = path.join(games, 'raven-forge-launcher-data');
+      await realFs.mkdir(program, { recursive: true });
+      // What is in the home by the time the root is first asked for.
+      await seedBrowserState(userData);
+    });
+
+    afterEach(() => {
+      if (localAppData === undefined) delete process.env.LOCALAPPDATA;
+      else process.env.LOCALAPPDATA = localAppData;
+    });
+
+    it('keeps the data beside the program, and points at it', async () => {
+      expect(dataRoot()).toBe(beside);
+      expect(dataRootSource()).toBe('pointer');
+      expect(decodePointer(await realFs.readFile(dataRootPointerFile()))).toBe(beside);
+      expect(await list(program)).toEqual([]);
+
+      // And the next start finds it by the pointer, as it finds any moved data.
+      reloadDataRoot();
+      expect(dataRoot()).toBe(beside);
+      expect(dataRootUnavailable()).toBeUndefined();
+    });
+
+    it('stays in the home where the installer put the program by itself', async () => {
+      program = path.join(tmp, 'Local', 'Programs', 'raven-forge-launcher');
+      installedIn = program;
+      await realFs.mkdir(program, { recursive: true });
+
+      expect(dataRoot()).toBe(userData);
+      expect(dataRootSource()).toBe('default');
+      expect(await exists(dataRootPointerFile())).toBe(false);
+      expect(await list(path.dirname(program))).toEqual(['raven-forge-launcher']);
+    });
+
+    it('leaves data that is in the home already where it is', async () => {
+      // Installed again, somewhere else, over what an earlier install left.
+      await seedLauncherData(userData);
+
+      expect(dataRoot()).toBe(userData);
+      expect(await exists(dataRootPointerFile())).toBe(false);
+      expect(await exists(beside)).toBe(false);
+    });
+
+    it('does not take a folder beside the program that holds something', async () => {
+      // On a computer with several accounts, that is another account's data.
+      await seedLauncherData(beside);
+
+      expect(dataRoot()).toBe(userData);
+      expect(await exists(dataRootPointerFile())).toBe(false);
+    });
+
+    it('stays in the home where no folder can be made beside the program', async () => {
+      // A file where the folder would be.
+      await realFs.writeFile(beside, 'in the way');
+
+      expect(dataRoot()).toBe(userData);
+      expect(await exists(dataRootPointerFile())).toBe(false);
+      expect(await realFs.readFile(beside, 'utf-8')).toBe('in the way');
+    });
+
+    it('leaves nothing half-made when the pointer cannot be written', async () => {
+      // A folder where the pointer would be.
+      await realFs.mkdir(dataRootPointerFile());
+
+      expect(dataRoot()).toBe(userData);
+      expect(await exists(beside)).toBe(false);
+    });
+
+    it('does not happen for a launcher that no installer put there', () => {
+      installedIn = null;
+
+      expect(dataRoot()).toBe(userData);
+      expect(dataRootSource()).toBe('default');
+    });
+  });
+
   it('lets the environment outrank a pointer', async () => {
     const pointed = path.join(tmp, 'pointed');
     const forced = path.join(tmp, 'forced');
@@ -353,6 +456,79 @@ describe('planning a change', () => {
 
     expect(plan.problem).toBeUndefined();
     expect(plan.action).toBe('move');
+    expect(plan.target).toBe(path.join(games, 'raven-forge-launcher-data'));
+  });
+
+  it('puts the data beside the program when both are given the same folder', async () => {
+    // The installer, given `D:\Games`, puts the program in a folder named
+    // after the launcher. Given the same folder, the data used to be refused
+    // for finding that name taken.
+    const games = path.join(tmp, 'Games');
+    installedIn = path.join(games, 'raven-forge-launcher');
+    await realFs.mkdir(path.join(installedIn, 'resources'), { recursive: true });
+    await realFs.writeFile(path.join(installedIn, 'Raven Forge Launcher.exe'), 'the program');
+
+    const plan = await planDataRootChange(games);
+
+    expect(plan.problem).toBeUndefined();
+    expect(plan.action).toBe('move');
+    expect(plan.target).toBe(path.join(games, 'raven-forge-launcher-data'));
+  });
+
+  it('refuses the folder the program is installed in, and any folder inside it', async () => {
+    // An update removes that folder with everything in it: data moved there
+    // was gone at the next one, and the launcher came back up empty.
+    installedIn = path.join(tmp, 'Games', 'raven-forge-launcher');
+    await realFs.mkdir(path.join(installedIn, 'resources'), { recursive: true });
+    await realFs.writeFile(path.join(installedIn, 'Raven Forge Launcher.exe'), 'the program');
+
+    for (const picked of [installedIn, path.join(installedIn, 'data')]) {
+      const plan = await planDataRootChange(picked);
+      expect(plan.problem).toBe('insideProgram');
+      await expect(applyDataRoot(picked)).rejects.toThrow('insideProgram');
+    }
+    expect(await list(installedIn)).toEqual(['Raven Forge Launcher.exe', 'resources']);
+    expect(dataRoot()).toBe(userData);
+  });
+
+  it('refuses data that is already in the program’s folder as a folder to use', async () => {
+    installedIn = path.join(tmp, 'Games', 'raven-forge-launcher');
+    await realFs.mkdir(installedIn, { recursive: true });
+    await realFs.writeFile(path.join(installedIn, 'Raven Forge Launcher.exe'), 'the program');
+    await seedLauncherData(path.join(installedIn, 'raven-forge-launcher'));
+
+    for (const picked of [installedIn, path.join(installedIn, 'raven-forge-launcher')]) {
+      expect((await planDataRootChange(picked)).problem).toBe('insideProgram');
+    }
+  });
+
+  it('lets data that is in the program’s folder be moved out of it', async () => {
+    // What an earlier build allowed has to have a way out.
+    installedIn = path.join(tmp, 'Games', 'raven-forge-launcher');
+    const inside = path.join(installedIn, 'raven-forge-launcher');
+    await seedLauncherData(inside);
+    await writeDataRootPointer(inside);
+    const out = path.join(tmp, 'elsewhere');
+
+    const plan = await planDataRootChange(out);
+    expect(plan.problem).toBeUndefined();
+    await applyDataRoot(out);
+
+    expect(dataRoot()).toBe(out);
+    expect(await exists(path.join(out, 'profiles', 'p1', '.minecraft', 'mods', 'a.jar'))).toBe(
+      true,
+    );
+    expect(await exists(inside)).toBe(false);
+  });
+
+  it('still finds data an earlier build put in a folder named like the home', async () => {
+    const games = path.join(tmp, 'Games');
+    await realFs.mkdir(path.join(games, 'Factorio'), { recursive: true });
+    await seedLauncherData(path.join(games, 'raven-forge-launcher'));
+    // Everything is to leave the home, so that what is found is not the home's.
+    const plan = await planDataRootChange(games);
+
+    expect(plan.action).toBe('adopt');
     expect(plan.target).toBe(path.join(games, 'raven-forge-launcher'));
   });
 
@@ -374,7 +550,9 @@ describe('planning a change', () => {
 
   it('refuses when even that folder is somebody else’s', async () => {
     const games = path.join(tmp, 'Games');
-    await realFs.mkdir(path.join(games, 'raven-forge-launcher', 'unrelated'), { recursive: true });
+    await realFs.mkdir(path.join(games, 'raven-forge-launcher-data', 'unrelated'), {
+      recursive: true,
+    });
     await realFs.writeFile(path.join(games, 'holiday.jpg'), 'not ours');
 
     expect((await planDataRootChange(games)).problem).toBe('notEmpty');

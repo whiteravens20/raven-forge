@@ -23,6 +23,8 @@ long as its maker does, and on Ubuntu 20.04 the package does not install at all
 ## Windows 11 / 10
 
 Run the `Setup .exe`. It is a per-user install by default, so no administrator prompt, and it lets you pick the directory.
+
+Where the program goes decides where your data goes on a first install. Left at the directory the installer offers, profiles, worlds and mods are kept in `%APPDATA%\raven-forge-launcher`. Given another one — `D:\Games`, say — the program is put in `D:\Games\raven-forge-launcher` and the launcher keeps its data beside it, in `D:\Games\raven-forge-launcher-data`. Beside and not inside: an update removes the program's folder with everything in it, so the installer refuses a directory your data is in, and the launcher refuses to move data into the program's. An install that already has data keeps it where it is. **Settings → Data** shows the folder and moves it.
 Unsigned builds trip SmartScreen ("Windows protected your PC"): **More info**, then **Run anyway**. [SIGNING.md](SIGNING.md) says why, and what signing would and would not change.
 
 ## Debian / Ubuntu (.deb)
@@ -91,6 +93,8 @@ Debian does not apply that restriction, so the AppImage runs as-is.
 ## Updating
 
 A Windows install and an AppImage update themselves: the launcher asks GitHub for a newer release at every start and offers it, and nothing is downloaded until you say so. Settings → Updates switches the question off, and "Check for updates" then asks when you press it. A `.deb` belongs to the package manager, so the launcher leaves it alone: download the newer `.deb` and install it the same way, over the old one. Profiles, worlds, accounts and settings stay where they are.
+
+One install is put right by the update itself. Versions up to 0.9.2 let **Settings → Data → Move…** put the data inside the folder the program is installed in on Windows, and the update that followed deleted it with that folder. The installer of a newer version moves such data out first, to a folder beside the program's named `raven-forge-launcher-data`, and the launcher finds it there. If it cannot be moved — the game is still running out of it — the installer stops without changing anything; close the game and update again.
 
 ## Checking what you downloaded
 

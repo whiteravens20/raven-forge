@@ -438,10 +438,25 @@ Electron has opened a file in either:
   pointer is UTF-16LE with a byte-order mark, because the NSIS uninstaller reads
   it and its plain `FileRead` decodes in the machine's ANSI code page.
 
+On Windows the folder the program is installed in is the installer's: an update
+runs the old version's uninstaller, which removes that folder with everything
+in it, and so does an uninstall whatever is answered about the data. The data
+is kept out of it from both sides (`installerFolder` in
+`core/config/program-location.ts`, and `build/installer.nsh`). The launcher
+refuses a move into it. The installer refuses a directory that holds the data
+and no program, on a page of its own and when it runs silently. And an install
+whose data is already there has it moved out by the installer — entry by entry,
+to `raven-forge-launcher-data` beside the program's folder, the pointer
+rewritten last, all of it put back and the install stopped if one entry will
+not go — before the old version is removed. A first start in a directory the
+player chose keeps the data in that same folder beside the program
+(`besideChosenProgram`), provided the home holds no data and the folder is free.
+
 Moving the data root (`core/config/data-root-move.ts`) is all or nothing. The
 target is classified first — empty, already launcher data, debris of an earlier
-attempt, or somebody else's folder, in which case a `raven-forge-launcher`
-folder is made inside it. A target is refused that cannot be written to, or that
+attempt, or somebody else's folder, in which case a `raven-forge-launcher-data`
+folder is made inside it; data an earlier build put there under the home's own
+name is still found. A target is refused that cannot be written to, or that
 no program can be started from: the managed Java runs out of the data folder,
 and a drive formatted as FAT32, as a desktop mounts it, takes no mode that would
 let it (`canRunPrograms`, a file written there and asked for `X_OK`). On the same volume the entries are renamed; across

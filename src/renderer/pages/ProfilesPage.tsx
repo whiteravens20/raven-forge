@@ -581,6 +581,13 @@ export function ProfilesPage() {
                 kind="profiles"
                 title={t('profiles.empty')}
                 hint={t('profiles.emptyHint')}
+                // The "+" in the header is small and easy to miss on a first
+                // visit, so the first profile gets a button that says what it does.
+                action={
+                  <Button size="sm" icon={<Plus size={14} />} onClick={startCreate}>
+                    {t('profiles.createFirst')}
+                  </Button>
+                }
                 className="p-4"
               />
             )}

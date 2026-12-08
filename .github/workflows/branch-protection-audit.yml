@@ -103,7 +103,7 @@ jobs:
           }
 
           audit main "lint-and-typecheck" "build-linux" "build-windows" "Analyze (javascript-typescript)" "npm audit" "Trivy secret & config scan"
-          audit dev  "lint-and-typecheck" "build-linux" "build-windows"
+          audit dev  "lint-and-typecheck" "build-linux" "build-windows" "Workflow audit"
 
           if [ "$fail" -ne 0 ]; then
             echo "::error::Branch-protection audit FAILED — see annotations above."

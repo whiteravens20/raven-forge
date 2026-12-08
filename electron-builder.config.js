@@ -188,7 +188,11 @@ const config = {
     shortcutName: 'Raven Forge Launcher',
     installerIcon: 'assets/icons/icon.ico',
     uninstallerIcon: 'assets/icons/icon.ico',
+    // The panel down the side of the installer's last page, and of the
+    // uninstaller's first and last. Named for both: left out, the uninstaller
+    // would wear the installer's picture.
     installerSidebar: 'build/installer-sidebar.bmp',
+    uninstallerSidebar: 'build/uninstaller-sidebar.bmp',
     license: 'LICENSE',
     // `deleteAppDataOnUninstall` is deliberately absent: it is all-or-nothing,
     // and several gigabytes of worlds and mods deserve a question rather than a

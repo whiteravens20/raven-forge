@@ -5,6 +5,7 @@ import fsSync from 'node:fs';
 import path from 'node:path';
 import { log } from '../../main/logger';
 import {
+  DATA_DIR_NAME,
   DIR_CACHE,
   DIR_CRASH_REPORTS,
   DIR_JAVA,
@@ -24,8 +25,15 @@ import type {
 } from '../../shared/ipc-types';
 import { isLaunchInProgress } from '../minecraft/game-launcher';
 import { hasActiveJobs } from '../util/cancellation';
-import { dataRoot, dataRootSource, defaultDataRoot, writeDataRootPointer } from './data-root';
+import {
+  dataRoot,
+  dataRootSource,
+  defaultDataRoot,
+  isInside,
+  writeDataRootPointer,
+} from './data-root';
 import { OWNER_ONLY_FOLDER } from './app-home';
+import { installerFolder } from './program-location';
 
 /**
  * Moving the data directory.
@@ -132,12 +140,6 @@ async function inventory(root: string, entries: string[]): Promise<Item[]> {
 }
 
 const totalSize = (items: Item[]): number => items.reduce((sum, item) => sum + item.size, 0);
-
-/** `true` when `child` is `parent` or sits inside it. */
-function isInside(child: string, parent: string): boolean {
-  const rel = path.relative(path.resolve(parent), path.resolve(child));
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
-}
 
 async function exists(target: string): Promise<boolean> {
   try {
@@ -326,6 +328,16 @@ export function pathConcerns(dir: string): { hasSpaces: boolean; hasNonAscii: bo
  * `profiles/`, `java/` and `settings.json` among somebody's files was bad
  * enough; the uninstaller then offered to "delete the launcher's data" and
  * meant the whole of whatever folder that was.
+ *
+ * That folder is named for the data, `raven-forge-launcher-data`. It used to
+ * carry the home's name, which Windows' installer gives the program's folder
+ * too. A player who gave both the same `D:\Games` was refused here when the
+ * program was there first, and had the program installed into the data when
+ * the data was; the folder the program is in is emptied at every update. Data
+ * that an earlier build put under the home's name is still found there.
+ *
+ * And never the program's own folder or anything inside it, for the same
+ * reason: see `installerFolder`.
  */
 export async function planDataRootChange(chosen: string): Promise<DataRootPlan> {
   return (await survey(chosen)).plan;
@@ -362,17 +374,27 @@ async function survey(chosen: string): Promise<Survey> {
   if (isLaunchInProgress() || hasActiveJobs()) return refuse('gameRunning');
   if (moving) return refuse('gameRunning');
 
+  const program = installerFolder();
+  const inProgram = (dir: string) => program !== null && isInside(dir, program);
+
   let target = picked;
   let found = await inspect(target);
   if (found === 'foreign') {
-    target = path.join(picked, HOME_DIR_NAME);
-    found = await inspect(target);
-    // A folder of that name that is not ours either. Rare, and not one to guess
-    // about: the player picks somewhere else.
-    if (found === 'foreign') return refuse('notEmpty', target);
+    const earlier = path.join(picked, HOME_DIR_NAME);
+    if (!inProgram(earlier) && (await inspect(earlier)) === 'launcher-data') {
+      target = earlier;
+      found = 'launcher-data';
+    } else {
+      target = path.join(picked, DATA_DIR_NAME);
+      found = await inspect(target);
+      // A folder of that name that is not ours either. Rare, and not one to
+      // guess about: the player picks somewhere else.
+      if (found === 'foreign') return refuse('notEmpty', target);
+    }
   }
 
   if (path.resolve(source) === target) return refuse('same', target);
+  if (inProgram(target)) return refuse('insideProgram', target);
   if (isInside(target, source) || isInside(source, target)) return refuse('nested', target);
   if (!(await writable(target))) return refuse('notWritable', target);
   if (!(await canRunPrograms(target))) return refuse('cannotRun', target);

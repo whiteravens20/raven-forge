@@ -18,12 +18,19 @@ import type { StorageEntry, StorageId } from '../src/shared/ipc-types';
 let tmp: string;
 let home: string;
 let secrets: number | null = 4;
+let localAppData: string | undefined;
+/**
+ * Where the program is: where Windows' installer puts it when nobody chooses.
+ * Anywhere else is a folder the player chose, and a first start then keeps its
+ * data beside the program — which test/data-root.test.ts is about.
+ */
+const programDir = () => path.join(tmp, 'local-app-data', 'Programs', 'app');
 
 vi.mock('electron', () => ({
   app: {
     getPath: (name: string) =>
-      name === 'userData' ? home : name === 'exe' ? path.join(tmp, 'app', 'launcher') : tmp,
-    getAppPath: () => path.join(tmp, 'app'),
+      name === 'userData' ? home : name === 'exe' ? path.join(programDir(), 'launcher') : tmp,
+    getAppPath: () => programDir(),
     isPackaged: true,
   },
 }));
@@ -55,12 +62,18 @@ beforeEach(async () => {
   await fs.mkdir(home, { recursive: true });
   secrets = 4;
   process.env.XDG_CACHE_HOME = path.join(tmp, 'xdg-cache');
+  // Where Windows keeps the updater's cache. A machine the launcher has
+  // updated itself on has a real one there, which no test here is about.
+  localAppData = process.env.LOCALAPPDATA;
+  process.env.LOCALAPPDATA = path.join(tmp, 'local-app-data');
   delete process.env.APPIMAGE;
   mod = await load();
 });
 
 afterEach(async () => {
   delete process.env.XDG_CACHE_HOME;
+  if (localAppData === undefined) delete process.env.LOCALAPPDATA;
+  else process.env.LOCALAPPDATA = localAppData;
   await fs.rm(tmp, { recursive: true, force: true });
 });
 
@@ -121,8 +134,8 @@ describe('measureStorage', () => {
     const cache = path.join(tmp, 'xdg-cache', 'raven-forge-launcher-updater');
     await fs.mkdir(cache, { recursive: true });
     await fs.writeFile(path.join(cache, 'installer.exe'), 'i'.repeat(90));
-    await fs.mkdir(path.join(tmp, 'app'));
-    await fs.writeFile(path.join(tmp, 'app', 'launcher'), 'p'.repeat(15));
+    await fs.mkdir(programDir(), { recursive: true });
+    await fs.writeFile(path.join(programDir(), 'launcher'), 'p'.repeat(15));
     await fs.mkdir(path.join(tmp, 'Raven Forge Launcher'));
     await fs.writeFile(path.join(tmp, 'Raven Forge Launcher', 'profiles.json'), '[]');
 

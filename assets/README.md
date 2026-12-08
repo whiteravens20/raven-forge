@@ -35,4 +35,4 @@ Design direction: flat/near-black grounds, a single geometric raven mark (built 
 
 ## Deliberately left out / limitations
 
-- **The bitmaps are generated, then committed** — `icons/icon.png` (512×512, the Linux targets) and `icons/icon.ico` (16 to 256, the Windows installer), with `build/installer-sidebar.bmp` beside them, are written by `npm run icons` from `icons/icon.svg`. The drawing stays the source of truth: change it, run the script, commit what it wrote. There is no `.icns`, because there is no macOS build.
+- **The bitmaps are generated, then committed** — `icons/icon.png` (512×512, the Linux targets) and `icons/icon.ico` (16 to 256, the Windows installer), are written by `npm run icons` from `icons/icon.svg`. The drawing stays the source of truth: change it, run the script, commit what it wrote. The same script scales the two frames in `installer/` (656×1256 PNG, a strip of the launcher's own backdrop: the overworld and the mine) into the 164×314 panels NSIS shows, `build/installer-sidebar.bmp` on the installer's last page and `build/uninstaller-sidebar.bmp` on the uninstaller's first and last. There is no `.icns`, because there is no macOS build.

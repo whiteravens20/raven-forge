@@ -58,7 +58,10 @@ The launcher writes in two folders, and usually they are the same one.
 
 **The data folder** holds everything that is yours: profiles and their worlds,
 settings, the list of accounts, logs and crash reports. Until you move it, it is
-the launcher folder. **Settings → Data → Move…** puts it wherever you like —
+the launcher folder — except on Windows when you chose the program's directory
+in the installer: a first start then keeps the data in a folder beside the
+program's, named `raven-forge-launcher-data`. **Settings → Data** always shows
+which folder it is. **Settings → Data → Move…** puts it wherever you like —
 another drive, usually, since the game files run to gigabytes. The launcher
 carries all of it across, checks the copy, and only then removes the original;
 if anything fails on the way it puts things back as they were, and if something
@@ -100,11 +103,11 @@ In the launcher folder, wherever the data is:
 
 And outside both:
 
-| Where                                                                                            | Contents                                                                         |
-| ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------- |
-| The system's credential store                                                                    | The Microsoft sign-in. See "Where credentials are kept".                         |
-| `%LOCALAPPDATA%\raven-forge-launcher-updater` (Windows), `~/.cache/raven-forge-launcher-updater` | The installer of a new launcher version, downloaded and waiting to be installed. |
-| Wherever the launcher is installed                                                               | The program itself. It writes nothing there.                                     |
+| Where                                                                                            | Contents                                                                                                                                                                                                                                              |
+| ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The system's credential store                                                                    | The Microsoft sign-in. See "Where credentials are kept".                                                                                                                                                                                              |
+| `%LOCALAPPDATA%\raven-forge-launcher-updater` (Windows), `~/.cache/raven-forge-launcher-updater` | What the launcher updates itself from: an update that was downloaded and is waiting to be installed and, on Windows, a copy of the installer of the version you have, which the next update is compared with so that only what changed is downloaded. |
+| Wherever the launcher is installed                                                               | The program itself. It writes nothing there.                                                                                                                                                                                                          |
 
 Versions up to 0.7.1 called the launcher folder `Raven Forge Launcher`. A newer
 version renames it on its first start and files the embedded browser's storage

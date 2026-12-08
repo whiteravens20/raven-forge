@@ -11,7 +11,7 @@ Setting up a checkout, native toolchain included, is in [CONTRIBUTING.md](../CON
 | `npm run dist`         | Build + package installer (auto-detect platform)                 |
 | `npm run dist:win`     | Build + package NSIS installer (Windows)                         |
 | `npm run dist:linux`   | Build + package .deb + AppImage (Linux)                          |
-| `npm run icons`        | Rasterise `icon.svg` → `icon.png`, `icon.ico`, installer sidebar |
+| `npm run icons`        | Write `icon.png`, `icon.ico` and the installer's two side panels |
 | `npm run lint`         | Run ESLint over `src/` and `test/`                               |
 | `npm run lint:fix`     | Run ESLint with auto-fix                                         |
 | `npm run typecheck`    | TypeScript type checking (main, renderer, tests)                 |
@@ -25,9 +25,10 @@ Setting up a checkout, native toolchain included, is in [CONTRIBUTING.md](../CON
 
 Every target needs the app built first, which `npm run dist*` does for you.
 The app icons are committed, and generated from one drawing — run
-`npm run icons` after changing `assets/icons/icon.svg` (it writes `icon.png`,
-`icon.ico` and the NSIS sidebar bitmap; it needs a display, so on a headless
-box give it an X server), and commit what it wrote.
+`npm run icons` after changing `assets/icons/icon.svg` or a frame in
+`assets/installer/` (it writes `icon.png`, `icon.ico` and the two NSIS side
+panels; it needs a display, so on a headless box give it an X server), and
+commit what it wrote.
 
 ```bash
 # Linux — .deb + AppImage
@@ -46,8 +47,19 @@ built fine and the launcher works in offline mode.
 
 ### Building the Windows installer from Linux
 
-electron-builder shells out to `signtool.exe` and `makensis.exe`, so it needs
-wine. Tested against **WineHQ stable 11.0** on Debian 12:
+**An installer built on Linux is for trying the installer out, never for
+anyone to install.** On Linux electron-builder compiles the script with the
+Linux `makensis` from its NSIS bundle, and in what that compiler produces
+`FileReadUTF16LE` reads nothing, without an error. The installer and the
+uninstaller then never see `data-root.txt`: the uninstaller behaves as though
+the data had never moved, and an update does not move data out of the
+program's folder before it empties that folder, so the data is deleted with
+it. The packaging and release jobs build the installer on a `windows-latest`
+runner, and releases have to stay built there.
+
+electron-builder writes the uninstaller by running an installer it has just
+compiled, under wine on Linux, so the build needs wine. Tested against
+**WineHQ stable 11.0** on Debian 12:
 
 ```bash
 sudo dpkg --add-architecture i386
@@ -64,8 +76,14 @@ WINEDLLOVERRIDES="mscoree,mshtml=" wineboot -u
 ```
 
 On Ubuntu use the matching `winehq-<codename>.sources` file from the same
-directory. The GitHub Actions release workflow sidesteps all of this by
-building the Windows target on a `windows-latest` runner.
+directory.
+
+The build leaves the Windows build of the native module `keytar` in
+`node_modules/keytar`. This puts the Linux one back:
+
+```bash
+npx electron-builder install-app-deps
+```
 
 ### The `.deb`'s dependency list
 
