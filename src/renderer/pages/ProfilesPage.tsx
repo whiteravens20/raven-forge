@@ -1228,6 +1228,13 @@ function ProfileForm({
   // below needs the draft as it is *then*, not as it was when the fetch began.
   const latest = useRef({ draft, onChange });
   latest.current = { draft, onChange };
+  // And as the other lookup has just left it. The two can answer before the page
+  // is drawn again, and the second then wrote the draft it knew over the first
+  // one's change: a new profile stayed on the version it had been filled in with.
+  const amend = useCallback((changes: Partial<DraftProfile>) => {
+    latest.current.draft = { ...latest.current.draft, ...changes };
+    latest.current.onChange(latest.current.draft);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -1327,16 +1334,16 @@ function ProfileForm({
       //
       // On the list under another spelling counts as on it, and the draft takes
       // the list's: a pack names a Forge build by its number alone.
-      const { draft: current, onChange: apply } = latest.current;
+      const current = latest.current.draft;
       const listed = listedLoaderVersion(versions, current.modLoaderVersion, current.modLoader);
       if (listed === undefined || listed !== current.modLoaderVersion) {
-        apply({ ...current, modLoaderVersion: listed ?? defaultLoaderVersion(versions) });
+        amend({ modLoaderVersion: listed ?? defaultLoaderVersion(versions) });
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [draft.modLoader, draft.minecraftVersion]);
+  }, [draft.modLoader, draft.minecraftVersion, amend]);
 
   const t = useT();
   const recommendedLoaderVersion = defaultLoaderVersion(loaderVersions);
