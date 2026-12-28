@@ -1245,17 +1245,6 @@ function ProfileForm({
         return;
       }
       setMcVersions(r.data);
-      // A new profile that nobody has chosen a version for yet starts on the
-      // newest release, which heads the list.
-      const now = latest.current;
-      if (
-        isCreate &&
-        !showSnapshots &&
-        now.draft.minecraftVersion === FALLBACK_MINECRAFT_VERSION &&
-        r.data[0] !== FALLBACK_MINECRAFT_VERSION
-      ) {
-        now.onChange({ ...now.draft, minecraftVersion: r.data[0], modLoaderVersion: undefined });
-      }
       // A profile already pinned to a snapshot opens with the toggle off, and
       // its own version is then not among the options — which a <select>
       // renders as whatever happens to be first. Turning the toggle on is the
@@ -1268,14 +1257,24 @@ function ProfileForm({
       // using it.
       if (snapshotsConsidered.current) return;
       snapshotsConsidered.current = true;
-      if (!showSnapshots && !r.data.includes(latest.current.draft.minecraftVersion)) {
+      if (showSnapshots) return;
+      const now = latest.current;
+      if (isCreate && now.draft.minecraftVersion === FALLBACK_MINECRAFT_VERSION) {
+        // A new profile that nobody has chosen a version for yet starts on the
+        // newest release, which heads the list. At the first look only, too: later
+        // on the same version in the draft is one somebody chose, and switching
+        // the snapshots on and off again used to change it for the newest.
+        if (r.data[0] !== FALLBACK_MINECRAFT_VERSION) {
+          amend({ minecraftVersion: r.data[0], modLoaderVersion: undefined });
+        }
+      } else if (!r.data.includes(now.draft.minecraftVersion)) {
         setShowSnapshots(true);
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [showSnapshots, isCreate]);
+  }, [showSnapshots, isCreate, amend]);
 
   useEffect(() => {
     let cancelled = false;
