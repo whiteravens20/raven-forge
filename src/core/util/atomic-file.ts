@@ -155,7 +155,7 @@ export async function keepToOwner(file: string): Promise<void> {
  */
 export async function writeFileAtomic(
   file: string,
-  contents: string,
+  contents: string | Uint8Array,
   mode?: number,
 ): Promise<void> {
   await fs.mkdir(path.dirname(file), { recursive: true });
