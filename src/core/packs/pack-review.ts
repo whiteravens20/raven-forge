@@ -1,5 +1,6 @@
 // Copyright (C) 2026 White Ravens. AGPL-3.0-only with an additional term; see LICENSE and NOTICE.
 
+import path from 'node:path';
 import { isFirstPartyManifestUrl } from '../../shared/branding';
 import { MODRINTH_CDN_FILE } from '../../shared/constants';
 import { modManifestSchema } from '../../shared/manifest-schema';
@@ -28,6 +29,11 @@ import { hashOverrides, type MrpackContents } from './mrpack';
 
 /** Anything in the folders the game loads code from, and a jar wherever it is. */
 const CODE_FILE = /^(?:(?:mods|coremods)\/.+\.(?:jar|zip|litemod)|.+\.jar)$/i;
+
+/** Whether what a pack puts at `where` is code, by the place it ends up in. */
+function isCode(where: string): boolean {
+  return CODE_FILE.test(path.posix.normalize(where.replaceAll('\\', '/')));
+}
 
 /** What Modrinth is asked about, and how it is named when it does not know it. */
 interface Candidate extends UnknownPackFile {
@@ -78,11 +84,7 @@ export async function reviewMrpack(
   packFile: string,
   pack: MrpackContents,
 ): Promise<ReviewFindings> {
-  // A file the index also names is the index's: that copy is the one that stays.
-  const indexed = new Set(pack.files.map((file) => file.path.toLowerCase()));
-  const inside = pack.overrides.filter(
-    (override) => CODE_FILE.test(override.path) && !indexed.has(override.path.toLowerCase()),
-  );
+  const inside = pack.overrides.filter((override) => isCode(override.path));
   const hashes = await hashOverrides(packFile, inside);
 
   return whatModrinthDoesNotKnow([
@@ -91,7 +93,7 @@ export async function reviewMrpack(
       return { path: override.path, from: null, key: sha512 ?? override.path, sha512 };
     }),
     ...pack.files
-      .filter((file) => CODE_FILE.test(file.path) && !MODRINTH_CDN_FILE.test(file.downloads[0]))
+      .filter((file) => isCode(file.path) && !MODRINTH_CDN_FILE.test(file.downloads[0]))
       .map((file) => fetched(file.path, file.downloads[0], file.hashes.sha512)),
   ]);
 }
@@ -102,6 +104,9 @@ export async function reviewMrpack(
  * One signed by a key they trust has somebody answerable behind it, which is what
  * the keys are for. The raw parsed JSON is what was signed: see
  * `verifyManifestSignature`.
+ *
+ * A mod is judged by where the sync would fetch it from, which is its own address
+ * wherever it has one — see `resolveModEntry`.
  */
 export async function reviewManifest(raw: unknown, url: string): Promise<ReviewFindings> {
   // The sync refuses it a moment later, and says why better than this could.
@@ -119,12 +124,12 @@ export async function reviewManifest(raw: unknown, url: string): Promise<ReviewF
   const { mods, configFiles } = parsed.data;
   return whatModrinthDoesNotKnow([
     ...mods.flatMap((mod) =>
-      mod.side !== 'server' && mod.source === 'url' && mod.url && !MODRINTH_CDN_FILE.test(mod.url)
+      mod.side !== 'server' && mod.source !== 'local' && mod.url && !MODRINTH_CDN_FILE.test(mod.url)
         ? [fetched(`mods/${mod.fileName ?? mod.name}`, mod.url, mod.sha512)]
         : [],
     ),
     ...configFiles.flatMap((file) =>
-      CODE_FILE.test(file.path) && !MODRINTH_CDN_FILE.test(file.url)
+      isCode(file.path) && !MODRINTH_CDN_FILE.test(file.url)
         ? [fetched(file.path, file.url, file.sha512)]
         : [],
     ),
