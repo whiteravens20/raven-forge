@@ -289,6 +289,14 @@ export function ProfilesPage() {
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const selectedProfile = profiles.find((p) => p.id === selectedId);
+  /**
+   * The profile the edit form was opened for, which is the one it saves. Not
+   * whichever is selected by then: a profile that was put back, or made, while
+   * the form is open takes the selection, and "Save" under "Edit: Survival" then
+   * wrote Survival's settings into that one.
+   */
+  const [editedId, setEditedId] = useState<string | null>(null);
+  const editedProfile = mode === 'edit' ? profiles.find((p) => p.id === editedId) : undefined;
 
   useEffect(() => {
     if (!selectedId) {
@@ -341,6 +349,7 @@ export function ProfilesPage() {
   const startEdit = () => {
     if (!selectedProfile) return;
     setDraft(profileToDraft(selectedProfile));
+    setEditedId(selectedProfile.id);
     setSaveError(null);
     setMode('edit');
   };
@@ -370,12 +379,8 @@ export function ProfilesPage() {
     // stay behind at the version they were built for, and a world opened by a
     // newer Minecraft is upgraded in place and will not open on the old one
     // again. Ask, but only where this profile actually has something to lose.
-    if (
-      mode === 'edit' &&
-      selectedProfile &&
-      draft.minecraftVersion !== selectedProfile.minecraftVersion
-    ) {
-      const r = await api.profiles.getFileSummary(selectedProfile.id);
+    if (editedProfile && draft.minecraftVersion !== editedProfile.minecraftVersion) {
+      const r = await api.profiles.getFileSummary(editedProfile.id);
       const summary = r.success ? r.data : undefined;
       if (summary && (summary.mods > 0 || summary.worlds > 0)) {
         setVersionChange(summary);
@@ -388,10 +393,10 @@ export function ProfilesPage() {
   /** Write the draft out. Split from `save` so the dialog can call it too. */
   const commit = async (backupFirst = false) => {
     setSaveError(null);
-    if (mode === 'edit' && selectedProfile && backupFirst) {
+    if (editedProfile && backupFirst) {
       // Before the profile moves, not after: a failed copy must leave the
       // profile exactly as it was rather than half-changed.
-      const backup = await api.profiles.backupWorlds(selectedProfile.id, 'version-change');
+      const backup = await api.profiles.backupWorlds(editedProfile.id, 'version-change');
       if (!backup.success) {
         setActionError(failureText(backup, t('versionChange.backupFailed')));
         return;
@@ -401,8 +406,8 @@ export function ProfilesPage() {
     const saved =
       mode === 'create'
         ? await createProfile(draft)
-        : mode === 'edit' && selectedProfile
-          ? await updateProfile(selectedProfile.id, draft)
+        : editedProfile
+          ? await updateProfile(editedProfile.id, draft)
           : undefined;
     // The form stays open over what was typed. It used to close either way,
     // and a profile the main process had refused was simply not there.
@@ -743,7 +748,7 @@ export function ProfilesPage() {
             saving={saving}
             saveError={saveError}
             isCreate={mode === 'create'}
-            profile={mode === 'edit' ? selectedProfile : undefined}
+            profile={editedProfile}
             machineMemoryMb={machineMemoryMb}
           />
         ) : selectedProfile ? (
@@ -812,9 +817,9 @@ export function ProfilesPage() {
         />
       )}
 
-      {versionChange && selectedProfile && (
+      {versionChange && editedProfile && (
         <VersionChangeDialog
-          from={selectedProfile.minecraftVersion}
+          from={editedProfile.minecraftVersion}
           to={draft.minecraftVersion}
           summary={versionChange}
           onCancel={() => setVersionChange(null)}
