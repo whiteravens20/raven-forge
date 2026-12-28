@@ -253,6 +253,26 @@ describe('the file as the game leaves it', () => {
   });
 });
 
+describe.skipIf(process.platform === 'win32')('an options.txt that is a link', () => {
+  it('goes on being one, and the file it leads to is the one that is written', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'rf-options-link-'));
+    try {
+      const shared = path.join(root, 'shared-options.txt');
+      const gameDir = path.join(root, 'game');
+      await fs.mkdir(gameDir);
+      await fs.writeFile(shared, 'fov:0.5\nfullscreen:true\n');
+      await fs.symlink(shared, path.join(gameDir, 'options.txt'));
+
+      await applyProfileOptions(gameDir, { fullscreen: false });
+
+      expect((await fs.lstat(path.join(gameDir, 'options.txt'))).isSymbolicLink()).toBe(true);
+      expect(await fs.readFile(shared, 'utf-8')).toBe('fov:0.5\nfullscreen:false\n');
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('the spelling of a language code', () => {
   it('is all lower case from 1.11 on', () => {
     expect(languageCodeFor('1.11', 'pl_pl')).toBe('pl_pl');

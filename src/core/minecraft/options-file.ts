@@ -156,9 +156,14 @@ function writeOption(body: string, key: string, value: string): string {
  * used to: a file that was locked or unreadable for a moment was taken for a
  * profile that had never been launched, and a one-line file was then renamed
  * over every setting the player had.
+ *
+ * Where it is a link — one set of settings for several profiles — the file it
+ * leads to is the one that is written. Renamed over, the link was gone, and the
+ * profile had settings of its own from then on.
  */
 async function editOptions(gameDir: string, edit: (body: string) => string): Promise<void> {
-  const file = path.join(gameDir, 'options.txt');
+  const named = path.join(gameDir, 'options.txt');
+  const file = await fs.realpath(named).catch(() => named);
 
   let body = '';
   try {
