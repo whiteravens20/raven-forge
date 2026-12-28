@@ -239,6 +239,8 @@ describe('the launch', () => {
   it('names what could not be told when the pack was added, and moves nothing', async () => {
     await install('older', { pack_format: 34 });
     await install('switched-off', { pack_format: 34 });
+    await gameTakes({ resource: 46 });
+    await noteIncompatibleResourcePacks('p1');
     // The player has switched one of them off in the game since, and the game has
     // its own opinion on a pack they dropped in by hand.
     await fs.writeFile(path.join(gameDir(), 'resourcepacks', 'by-hand.zip'), 'theirs');
@@ -247,7 +249,6 @@ describe('the launch', () => {
       'fov:0.5\nresourcePacks:["vanilla","file/by-hand.zip","file/older.zip"]\n' +
         'incompatibleResourcePacks:["file/by-hand.zip"]\n',
     );
-    await gameTakes({ resource: 46 });
 
     await noteIncompatibleResourcePacks('p1');
 
@@ -255,6 +256,46 @@ describe('the launch', () => {
       selected: ['vanilla', 'file/by-hand.zip', 'file/older.zip'],
       incompatible: ['file/by-hand.zip', 'file/older.zip'],
     });
+  });
+
+  it('puts back once what the game took off its list under an older launcher', async () => {
+    for (const [name, format] of [
+      ['top', 34],
+      ['middle', 46],
+      ['off', 46],
+      ['bottom', 34],
+    ] as const) {
+      await install(name, { pack_format: format });
+    }
+    // Two of them were taken off by the game, one is off by the player's choice, and
+    // one that is no pack of the launcher's is on.
+    const left = 'fov:0.5\nresourcePacks:["vanilla","file/by-hand.zip","file/middle.zip"]\n';
+    await fs.writeFile(
+      path.join(gameDir(), 'options.txt'),
+      `${left}incompatibleResourcePacks:[]\n`,
+    );
+    await gameTakes({ resource: 46 });
+
+    await noteIncompatibleResourcePacks('p1');
+
+    expect(await options()).toEqual({
+      selected: [
+        'vanilla',
+        'file/by-hand.zip',
+        'file/bottom.zip',
+        'file/middle.zip',
+        'file/top.zip',
+      ],
+      incompatible: ['file/bottom.zip', 'file/top.zip'],
+    });
+
+    // What is off at the next launch was switched off by the player.
+    await fs.writeFile(
+      path.join(gameDir(), 'options.txt'),
+      `${left}incompatibleResourcePacks:[]\n`,
+    );
+    await noteIncompatibleResourcePacks('p1');
+    expect((await options()).selected).toEqual(['vanilla', 'file/by-hand.zip', 'file/middle.zip']);
   });
 
   it('writes no options for a profile without resource packs', async () => {

@@ -264,6 +264,7 @@ export const storedInstalledSchema = z
       .object({ versionId: z.string(), versionNumber: z.string(), projectId: z.string() })
       .optional()
       .catch(undefined),
+    launched: z.boolean().optional().catch(undefined),
   })
   .transform((stored) => ({ ...stored, name: stored.name ?? stored.fileName }));
 

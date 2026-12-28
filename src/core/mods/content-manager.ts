@@ -98,13 +98,28 @@ async function syncResourcePackSelection(profileId: string): Promise<void> {
  * Name the packs made for another version, before the game starts.
  *
  * Which those are is only known once the game's own jar is there, and a pack can
- * well be added to a profile that was never started. Nothing else is touched here.
+ * well be added to a profile that was never started.
+ *
+ * What is switched on is the last session's, with one exception. At the first launch
+ * that names them, such a pack is off because the game took it off: it does that to one
+ * nobody has named, and the launcher did not name any for a long time. It goes back on,
+ * once. Off after that, it is off because the player wants it so.
  */
 export async function noteIncompatibleResourcePacks(profileId: string): Promise<void> {
-  const fileNames = (await readIndex('resourcepacks', profileId)).map((p) => p.fileName);
-  if (fileNames.length === 0) return;
+  const packs = await readIndex('resourcepacks', profileId);
+  if (packs.length === 0) return;
+  const fileNames = packs.map((p) => p.fileName);
   const found = await forAnotherVersion(profileId, fileNames);
-  if (found) await noteIncompatiblePacks(paths.profileGameDir(profileId), fileNames, found);
+  if (!found) return;
+
+  const first = packs.filter((p) => !p.launched);
+  const takenOff = new Set(first.map((p) => p.fileName).filter((name) => found.has(name)));
+  await noteIncompatiblePacks(paths.profileGameDir(profileId), fileNames, found, takenOff);
+  if (first.length === 0) return;
+  const ids = new Set(first.map((p) => p.id));
+  await mutateIndex('resourcepacks', profileId, (items) => {
+    for (const item of items) if (ids.has(item.id)) item.launched = true;
+  });
 }
 
 /** Those of these packs that the profile's version of the game would take off its list. */

@@ -142,6 +142,25 @@ function withIncompatible(
 }
 
 /**
+ * Switch these on beside what is on already, each where the launcher's list has it
+ * among those. What is not the launcher's stays below them, as it always is.
+ */
+function withSwitchedOn(
+  body: string,
+  managed: readonly string[],
+  switchOn: ReadonlySet<string>,
+): string {
+  const value = readOption(body, RESOURCE_PACKS_KEY);
+  const entries = entriesOf(value);
+  if (!entries) return body;
+  const on = new Set(entries.filter(isFolderPack).map(folderPackName));
+  if ([...switchOn].every((name) => on.has(name))) return body;
+  const next = managed.filter((name) => on.has(name) || switchOn.has(name));
+  const others = new Set([...on].filter((name) => !managed.includes(name)));
+  return writeOption(body, RESOURCE_PACKS_KEY, buildResourcePacksValue(value, next, others));
+}
+
+/**
  * The line ending the file already has. Minecraft on Windows writes CRLF, and a
  * file read as if it were LF kept a `\r` on every value: a setting that had not
  * changed never compared equal, so the file was rewritten at every launch, and
@@ -239,13 +258,19 @@ export async function applyResourcePackOrder(
  * The second half of {@link applyResourcePackOrder} by itself, for a launch: which
  * packs are switched on, and in what order, is left as the last session had it. A
  * pack the player has switched off in the game stays off.
+ *
+ * @param managed every pack the launcher's list holds, highest priority first
+ * @param switchOn those of them that are to be on whatever the last session had
  */
 export async function noteIncompatiblePacks(
   gameDir: string,
   managed: readonly string[],
   forAnotherVersion: ReadonlySet<string>,
+  switchOn: ReadonlySet<string>,
 ): Promise<void> {
-  await editOptions(gameDir, (body) => withIncompatible(body, new Set(managed), forAnotherVersion));
+  await editOptions(gameDir, (body) =>
+    withIncompatible(withSwitchedOn(body, managed, switchOn), new Set(managed), forAnotherVersion),
+  );
 }
 
 /**

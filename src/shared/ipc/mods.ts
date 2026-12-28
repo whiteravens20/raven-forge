@@ -24,6 +24,11 @@ export interface InstalledMod {
   fromManifest: boolean;
   /** Set by an update check, cleared by the next one. */
   updateAvailable?: ModUpdate;
+  /**
+   * On a resource pack: it has been through a launch that named the packs made for
+   * another version. See `noteIncompatibleResourcePacks`.
+   */
+  launched?: boolean;
 }
 
 /**
