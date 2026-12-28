@@ -577,10 +577,14 @@ async function move(
   const copied: string[] = [];
 
   const undo = async () => {
+    let cleared = true;
     for (const entry of copied) {
-      await fs
-        .rm(path.join(target, entry), { recursive: true, force: true })
-        .catch(() => undefined);
+      try {
+        await fs.rm(path.join(target, entry), { recursive: true, force: true });
+      } catch (err) {
+        log.warn(`Could not clear ${entry} out of ${target} again:`, err);
+        cleared = false;
+      }
     }
     const stranded: string[] = [];
     for (const entry of renamed.reverse()) {
@@ -598,7 +602,11 @@ async function move(
     // here and tries once more to bring those entries back.
     if (stranded.length === 0) {
       await fs.rm(path.join(source, MOVE_MARKER), { force: true }).catch(() => undefined);
-      await fs.rm(path.join(target, MOVE_MARKER), { force: true }).catch(() => undefined);
+      // What is left of the copy keeps its marker. Without one it looks like data that
+      // was there before, and the next attempt would switch to it.
+      if (cleared) {
+        await fs.rm(path.join(target, MOVE_MARKER), { force: true }).catch(() => undefined);
+      }
       await fs.rmdir(target).catch(() => undefined); // only if the move made it
     }
     return stranded;
