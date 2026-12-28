@@ -8,7 +8,7 @@ import {
   getInstalledMods,
   installModrinthVersion,
   installRequiredDependencies,
-  toggleModEnabled,
+  switchOnWhatFits,
 } from './mod-sync';
 import { requiredDependencies } from './compatibility';
 import type {
@@ -129,8 +129,12 @@ export async function installShaderLoader(
   const off = (await getInstalledMods(profileId)).find(
     (mod) => !mod.enabled && isProject(mod, candidate.id),
   );
-  if (off) await toggleModEnabled(profileId, off.id, true);
-  else await installModrinthVersion(profileId, candidate.id, candidate.name, newest);
+  if (off) {
+    const fits = { projectId: candidate.id, name: candidate.name, version: newest };
+    await switchOnWhatFits(profileId, off, fits, { minecraftVersion: mcVersion, modLoader });
+  } else {
+    await installModrinthVersion(profileId, candidate.id, candidate.name, newest);
+  }
 
   return { status: 'installed', name: candidate.name, dependencies };
 }

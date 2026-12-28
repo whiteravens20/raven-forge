@@ -14,6 +14,8 @@ import type { ModrinthVersion } from '../src/core/mods/modrinth-api';
  */
 
 let root: string;
+/** The version of the game the profile is on. */
+let played = '1.21.4';
 /** The builds Modrinth has, by their id. */
 const builds = new Map<string, ModrinthVersion>();
 /** Files that do not arrive: Modrinth answers with an error, or the connection is gone. */
@@ -26,7 +28,7 @@ vi.mock('../src/main/logger', () => ({
 vi.mock('../src/core/config/settings-manager', () => ({ getSettings: async () => ({}) }));
 vi.mock('../src/core/mods/content-manager', () => ({ syncContentFromManifest: async () => {} }));
 vi.mock('../src/core/profiles/profile-manager', () => ({
-  getProfile: async () => ({ id: 'p1', minecraftVersion: '1.21.4', modLoader: 'fabric' }),
+  getProfile: async () => ({ id: 'p1', minecraftVersion: played, modLoader: 'fabric' }),
 }));
 vi.mock('../src/core/config/paths', () => ({
   paths: {
@@ -43,8 +45,11 @@ vi.mock('../src/core/net/download', () => ({
 vi.mock('../src/core/mods/modrinth-api', async (original) => ({
   ...(await original<typeof import('../src/core/mods/modrinth-api')>()),
   getVersion: async (id: string) => builds.get(id),
-  getModVersions: async (project: string) =>
-    [...builds.values()].filter((one) => one.project_id === project),
+  // Newest first, and those for one version of the game where one is named.
+  getModVersions: async (project: string, game?: string) =>
+    [...builds.values()]
+      .filter((one) => one.project_id === project && (!game || one.game_versions.includes(game)))
+      .reverse(),
   getProjectTitle: async (project: string) => project,
 }));
 
@@ -52,14 +57,19 @@ const { installModFromSearch, getInstalledMods, toggleModEnabled } =
   await import('../src/core/mods/mod-sync');
 
 /** A build Modrinth has of a project, and the projects it does not start without. */
-function publish(project: string, version: string, needs: string[] = []): string {
+function publish(
+  project: string,
+  version: string,
+  needs: string[] = [],
+  games = ['1.21.4'],
+): string {
   const filename = `${project}-${version}.jar`;
   builds.set(`${project}-${version}`, {
     id: `${project}-${version}`,
     project_id: project,
     name: `${project} ${version}`,
     version_number: version,
-    game_versions: ['1.21.4'],
+    game_versions: games,
     loaders: ['fabric'],
     files: [
       {
@@ -96,6 +106,7 @@ const hit = (project: string) => ({
 beforeEach(async () => {
   root = await fs.mkdtemp(path.join(os.tmpdir(), 'rf-search-needs-'));
   await fs.mkdir(path.join(root, 'mods'));
+  played = '1.21.4';
   builds.clear();
   lost.clear();
 });
@@ -131,13 +142,54 @@ describe('installing a mod whose library is there and switched off', () => {
     await installModFromSearch('p1', hit('machines-lib'));
     await toggleModEnabled('p1', 'machines-lib', false);
     // A newer one is out by now, and nobody asked for it.
-    builds.delete('machines-lib-1.0');
     publish('machines-lib', '1.1');
     const mod = publish('machines', '2.0', ['machines-lib']);
 
     const result = await installModFromSearch('p1', hit('machines'));
 
     expect(result.dependencies).toEqual(['machines-lib']);
+    expect(await jars()).toEqual([mod, library].sort());
+  });
+
+  it('puts the build for this version of the game in its place when it is for another', async () => {
+    played = '1.20.1';
+    publish('machines-lib', '1.0', [], ['1.20.1']);
+    await installModFromSearch('p1', hit('machines-lib'));
+    // The profile went to 1.21.4, which did not start with that one.
+    played = '1.21.4';
+    await toggleModEnabled('p1', 'machines-lib', false);
+    const library = publish('machines-lib', '2.0');
+    const mod = publish('machines', '2.0', ['machines-lib']);
+
+    await installModFromSearch('p1', hit('machines'));
+
+    expect(await jars()).toEqual([mod, library].sort());
+    expect((await getInstalledMods('p1')).every((one) => one.enabled)).toBe(true);
+  });
+
+  it('leaves it as it was when the one for this version does not arrive', async () => {
+    played = '1.20.1';
+    const old = publish('machines-lib', '1.0', [], ['1.20.1']);
+    await installModFromSearch('p1', hit('machines-lib'));
+    played = '1.21.4';
+    await toggleModEnabled('p1', 'machines-lib', false);
+    lost.add(publish('machines-lib', '2.0'));
+    publish('machines', '2.0', ['machines-lib']);
+
+    await expect(installModFromSearch('p1', hit('machines'))).rejects.toThrow(/503/);
+
+    expect(await jars()).toEqual([`${old}.disabled`]);
+  });
+
+  it('fetches it again when its file is gone', async () => {
+    const library = publish('machines-lib', '1.0');
+    await installModFromSearch('p1', hit('machines-lib'));
+    await toggleModEnabled('p1', 'machines-lib', false);
+    await fs.rm(path.join(root, 'mods', `${library}.disabled`));
+    const mod = publish('machines', '2.0', ['machines-lib']);
+
+    await installModFromSearch('p1', hit('machines'));
+
     expect(await jars()).toEqual([mod, library].sort());
   });
 });

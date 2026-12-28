@@ -52,6 +52,7 @@ import type {
   InstalledMod,
   ManifestVerification,
   ModInstallResult,
+  ModLoaderType,
   ProfileSyncStatus,
   ModSearchResult,
   ProgressMessage,
@@ -1237,6 +1238,47 @@ export async function installModrinthVersion(
 }
 
 /**
+ * Switch on a mod the profile has, as the build it is, or put the one that fits in
+ * its place where that build is of no use.
+ *
+ * It stays what it is where Modrinth has it for this version of the game: nobody
+ * asked for a newer one. A profile that went to another version keeps its mods,
+ * though, and those that then stopped it from starting are the ones that were
+ * switched off. And a file can be gone while its line is still on the list.
+ */
+export async function switchOnWhatFits(
+  profileId: string,
+  off: InstalledMod,
+  fits: { projectId: string; name: string; version: ModrinthVersion },
+  target: { minecraftVersion: string; modLoader: ModLoaderType },
+): Promise<void> {
+  const builds = await getModVersions(
+    fits.projectId,
+    target.minecraftVersion,
+    acceptedLoaders(target.modLoader),
+  );
+  const isForThisVersion = builds.some((build) =>
+    build.files.some((file) => isSameModFile(file.filename, off.fileName)),
+  );
+  const isThere = await fileExists(
+    modFilePath(paths.profileModsDir(profileId), off.fileName, false),
+  );
+
+  let { id } = off;
+  if (!isForThisVersion || !isThere) {
+    // It takes over that the other was switched off, and is switched on with it.
+    const installed = await installResolvedMod(
+      profileId,
+      { id: fits.projectId, name: fits.name, source: 'modrinth' },
+      downloadFor(fits.version),
+      off.id,
+    );
+    id = installed.id;
+  }
+  await toggleModEnabled(profileId, id, true);
+}
+
+/**
  * Install everything a build cannot start without into the profile: what it
  * requires, and what those require in turn.
  *
@@ -1248,7 +1290,8 @@ export async function installModrinthVersion(
  * player has seen it there and gone on.
  *
  * One the profile has, switched off, is switched on. It is no use to the mod
- * where it is, and a second copy of it would be none either.
+ * where it is, and a second copy of it would be none either. See
+ * {@link switchOnWhatFits} for one that is for another version of the game.
  *
  * Returns the names it added, in order.
  */
@@ -1268,7 +1311,7 @@ export async function installRequiredDependencies(
   const added: string[] = [];
   for (const dep of resolved) {
     const off = installed.find((mod) => !mod.enabled && isProject(mod, dep.projectId));
-    if (off) await toggleModEnabled(profileId, off.id, true);
+    if (off) await switchOnWhatFits(profileId, off, dep, profile);
     else await installModrinthVersion(profileId, dep.projectId, dep.name, dep.version);
     added.push(dep.name);
   }

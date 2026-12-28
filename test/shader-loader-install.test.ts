@@ -44,8 +44,11 @@ vi.mock('../src/core/net/download', () => ({
 vi.mock('../src/core/mods/modrinth-api', async (original) => ({
   ...(await original<typeof import('../src/core/mods/modrinth-api')>()),
   getVersion: async (id: string) => builds.get(id),
-  getModVersions: async (project: string) =>
-    [...builds.values()].filter((one) => one.project_id === project),
+  // Newest first, and those for one version of the game where one is named.
+  getModVersions: async (project: string, game?: string) =>
+    [...builds.values()]
+      .filter((one) => one.project_id === project && (!game || one.game_versions.includes(game)))
+      .reverse(),
   getProjectTitle: async (project: string) => project,
 }));
 
@@ -54,14 +57,19 @@ const { getShaderLoaderState, installShaderLoader } =
 const { toggleModEnabled } = await import('../src/core/mods/mod-sync');
 
 /** A build Modrinth has of a project, and the projects it does not start without. */
-function publish(project: string, version: string, needs: string[] = []): string {
+function publish(
+  project: string,
+  version: string,
+  needs: string[] = [],
+  games = ['1.21.4'],
+): string {
   const filename = `${project}-${version}.jar`;
   builds.set(`${project}-${version}`, {
     id: `${project}-${version}`,
     project_id: project,
     name: `${project} ${version}`,
     version_number: version,
-    game_versions: ['1.21.4'],
+    game_versions: games,
     loaders: ['fabric'],
     files: [
       {
@@ -140,5 +148,16 @@ describe('a shader loader that is there and switched off', () => {
     expect(await getShaderLoaderState('p1', '1.21.4', 'fabric')).toEqual({
       status: 'already-installed',
     });
+  });
+
+  it('makes room for the build that fits when it is for another version of the game', async () => {
+    publish(IRIS, '1.7.0', [], ['1.20.1']);
+    await installShaderLoader('p1', IRIS, '1.20.1', 'fabric');
+    await toggleModEnabled('p1', IRIS, false);
+    const files = [publish(IRIS, '1.8.8', [SODIUM]), publish(SODIUM, '0.6.13')];
+
+    await installShaderLoader('p1', IRIS, '1.21.4', 'fabric');
+
+    expect(await jars()).toEqual(files.sort());
   });
 });
