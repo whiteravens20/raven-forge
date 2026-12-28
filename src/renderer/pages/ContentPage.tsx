@@ -4,6 +4,7 @@ import { useState, useCallback, useEffect, useRef } from 'react';
 import { Search, Download, Sparkles, Image, ChevronUp, ChevronDown, FilePlus } from 'lucide-react';
 import { useProfileStore } from '@stores/profile-store';
 import { useGameStore } from '@stores/game-store';
+import { useBusyIds } from '@hooks/use-busy-ids';
 import { usePagedSearch } from '@hooks/use-paged-search';
 import { InstalledEntryInfo, SearchPager, SearchResultRow } from '@components/SearchResults';
 import { projectKey, useProjectDetails } from '@hooks/use-project-details';
@@ -60,7 +61,7 @@ export function ContentPage() {
   const [query, setQuery] = useState('');
   const search = usePagedSearch();
   const { results, searching, searched, reset: resetSearch } = search;
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const { busy, working } = useBusyIds();
   const [error, setError] = useState<string | null>(null);
   const [facets, setFacets] = useState<FacetGroups>(NO_FACETS);
   const [filters, setFilters] = useState<SearchFilterState>(EMPTY_FILTERS);
@@ -179,11 +180,10 @@ export function ContentPage() {
    * exactly like a successful install.
    */
   const handleInstall = async (item: ModSearchResult) => {
-    if (!selectedId) return;
-    setBusyId(item.id);
+    if (!selectedId || busy.has(item.id)) return;
     setError(null);
     setLoaderNote(null);
-    try {
+    await working([item.id], async () => {
       const check = await api.content.checkInstall(selectedId, item);
       if (!check.success || !check.data) {
         setError(failureText(check, t('content.installFailed', { name: item.name })));
@@ -194,9 +194,7 @@ export function ContentPage() {
         return;
       }
       await install(item, check.data.versionId);
-    } finally {
-      setBusyId(null);
-    }
+    });
   };
 
   const install = async (item: ModSearchResult, versionId?: string) => {
@@ -285,18 +283,15 @@ export function ContentPage() {
   };
 
   const handleRemove = async (id: string) => {
-    if (!selectedId) return;
-    setBusyId(id);
-    try {
+    if (!selectedId || busy.has(id)) return;
+    await working([id], async () => {
       const result =
         kind === 'shaders'
           ? await api.content.removeShader(selectedId, id)
           : await api.content.removeResourcePack(selectedId, id);
       if (!result.success) setError(failureText(result, t('content.removeFailed')));
       await loadInstalled();
-    } finally {
-      setBusyId(null);
-    }
+    });
   };
 
   /**
@@ -418,8 +413,7 @@ export function ContentPage() {
           onInstall={() => {
             const pending = plan;
             setPlan(null);
-            setBusyId(pending.item.id);
-            void install(pending.item, pending.plan.versionId).finally(() => setBusyId(null));
+            void working([pending.item.id], () => install(pending.item, pending.plan.versionId));
           }}
         />
       )}
@@ -488,7 +482,7 @@ export function ContentPage() {
                     variant="secondary"
                     size="sm"
                     icon={<Download size={14} />}
-                    loading={busyId === item.id}
+                    loading={busy.has(item.id)}
                     disabled={gameBusy}
                     title={gameBusy ? t('mods.gameBusy') : undefined}
                     onClick={() => void handleInstall(item)}
@@ -566,7 +560,7 @@ export function ContentPage() {
                   <Button
                     variant="danger"
                     size="sm"
-                    loading={busyId === item.id}
+                    loading={busy.has(item.id)}
                     disabled={gameBusy}
                     title={gameBusy ? t('mods.gameBusy') : undefined}
                     onClick={() => void handleRemove(item.id)}
