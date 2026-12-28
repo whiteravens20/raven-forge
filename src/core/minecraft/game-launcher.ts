@@ -519,6 +519,8 @@ async function runLaunch(options: LaunchOptions, job: LaunchJob): Promise<void> 
   let player = account;
   if (account.type === 'microsoft' && !offline) {
     accessToken = await getMinecraftAccessToken(account.id);
+    // Signing in again can take as long as the services take, and has no signal.
+    throwIfCancelled(signal, 'Launch');
     player = (await getAuthState()).accounts.find((a) => a.id === account.id) ?? account;
   } else if (offline && account.type === 'microsoft') {
     log.info(`Offline launch for ${profile.name} — not contacting the auth servers.`);
@@ -672,6 +674,8 @@ async function runLaunch(options: LaunchOptions, job: LaunchJob): Promise<void> 
   }
 
   const javaBinary = await windowlessJava(java.path);
+  // The last look before there is a process. Nothing is waited for after it.
+  throwIfCancelled(signal, 'Launch');
   log.info(`Launching: ${javaBinary} ${finalArgs.join(' ').substring(0, 200)}...`);
 
   const child = spawn(javaBinary, finalArgs, {
