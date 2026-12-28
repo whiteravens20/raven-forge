@@ -72,6 +72,42 @@ describe('a backup of worlds kept elsewhere', () => {
     expect((await fs.lstat(path.join(gameDir, 'saves'))).isSymbolicLink()).toBe(true);
   });
 
+  it('leaves alone what belongs to the drive when saves leads to a whole one', async () => {
+    await keepWorldsElsewhere();
+    const drive = path.join(elsewhere(), 'lost+found');
+    await fs.mkdir(drive);
+    // Nobody but the system reads it. On Windows the mode says nothing, and there the
+    // folder has another name.
+    await fs.chmod(drive, 0o000);
+    await fs.mkdir(path.join(elsewhere(), 'System Volume Information'));
+
+    try {
+      const backup = await backupWorlds('p1', 'version-change');
+      expect(backup.worlds).toEqual(['Home']);
+      expect(await fs.readdir(path.join(root, 'backups', backup.id, 'saves'))).toEqual(['Home']);
+
+      await fs.writeFile(level(), 'as the new version made it');
+      await restoreBackup('p1', backup.id);
+
+      expect(await fs.readFile(level(), 'utf-8')).toBe('as the old version left it');
+      expect((await fs.readdir(elsewhere())).sort()).toEqual([
+        'Home',
+        'System Volume Information',
+        'lost+found',
+      ]);
+    } finally {
+      await fs.chmod(drive, 0o700);
+    }
+  });
+
+  it('takes a world for one whatever it is called', async () => {
+    await keepWorldsElsewhere();
+    await fs.mkdir(path.join(elsewhere(), 'lost+found'));
+    await fs.writeFile(path.join(elsewhere(), 'lost+found', 'level.dat'), 'a world');
+
+    expect((await backupWorlds('p1', 'manual')).worlds.sort()).toEqual(['Home', 'lost+found']);
+  });
+
   it('is not offered where an earlier build left a link in the place of a copy', async () => {
     await keepWorldsElsewhere();
     const id = '2026-10-01T10-00-00-000';

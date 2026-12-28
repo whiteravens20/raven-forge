@@ -69,15 +69,38 @@ async function savesDirFor(profileId: string): Promise<string> {
   return fs.realpath(saves).catch(() => saves);
 }
 
+/** What a file system keeps for itself in the root of a drive. */
+const OF_THE_DRIVE = new Set(['lost+found', 'system volume information', '$recycle.bin']);
+
+/**
+ * Whether something in `saves/` is the drive's own and none of the player's. A link can
+ * lead to a whole drive, and the account the launcher runs under may neither read those
+ * folders nor remove them. A world can be called anything, so one of these names with a
+ * world in it is a world.
+ */
+async function isOfTheDrive(savesDir: string, name: string): Promise<boolean> {
+  if (!OF_THE_DRIVE.has(name.toLowerCase())) return false;
+  return fs.access(path.join(savesDir, name, 'level.dat')).then(
+    () => false,
+    () => true,
+  );
+}
+
 /** World folder names in a `saves/` directory; `[]` when there is no such thing. */
 async function worldsIn(savesDir: string): Promise<string[]> {
+  let entries;
   try {
-    return (await fs.readdir(savesDir, { withFileTypes: true }))
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name);
+    entries = await fs.readdir(savesDir, { withFileTypes: true });
   } catch {
     return [];
   }
+  const worlds: string[] = [];
+  for (const entry of entries) {
+    if (entry.isDirectory() && !(await isOfTheDrive(savesDir, entry.name))) {
+      worlds.push(entry.name);
+    }
+  }
+  return worlds;
 }
 
 /**
@@ -217,7 +240,11 @@ async function copyWorldsAside(profileId: string, reason: WorldBackupReason): Pr
     // Symlinks in `saves/` are copied as symlinks, not followed. A link there
     // points outside the profile as often as not, and a backup that silently
     // swallowed whatever it aimed at would be a surprise in both directions.
-    await fs.cp(savesDir, path.join(dir, 'saves'), { recursive: true });
+    await fs.cp(savesDir, path.join(dir, 'saves'), {
+      recursive: true,
+      filter: async (from) =>
+        path.dirname(from) !== savesDir || !(await isOfTheDrive(savesDir, path.basename(from))),
+    });
     bytes = await directorySize(path.join(dir, 'saves'));
     const record: BackupRecord = { createdAt: createdAt.toISOString(), reason, worlds, bytes };
     await writeJsonAtomic(path.join(dir, 'backup.json'), record);
@@ -271,6 +298,7 @@ export async function restoreBackup(
   // of its own, which cannot be taken away and made again.
   await fs.mkdir(savesDir, { recursive: true });
   for (const name of await fs.readdir(savesDir)) {
+    if (await isOfTheDrive(savesDir, name)) continue;
     await fs.rm(path.join(savesDir, name), { recursive: true, force: true });
   }
   await fs.cp(source, savesDir, { recursive: true });
