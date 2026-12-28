@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import yauzl from 'yauzl';
 import { ZipWriter } from '../src/core/packs/zip-writer';
 
@@ -214,5 +214,53 @@ describe('ZipWriter', () => {
     expect(await readBack(zipPath())).toEqual(new Map());
     // End-of-central-directory record and nothing else.
     expect((await fs.stat(zipPath())).size).toBe(22);
+  });
+});
+
+describe('a disk that is filling up', () => {
+  it('fails the pack when it takes a part of a write, whichever write that is', async () => {
+    // `write` answers with how much it took, and that is all the notice there is.
+    const probe = await fs.open(path.join(dir, 'probe'), 'w');
+    const handles = Object.getPrototypeOf(probe) as typeof probe;
+    await probe.close();
+    const whole = handles.write;
+    const pack = async () => {
+      const zip = await ZipWriter.create(zipPath());
+      await zip.addBuffer('modrinth.index.json', Buffer.from('{"files":[]}'));
+      await zip.finish();
+    };
+
+    let writes = 0;
+    const count = vi.spyOn(handles, 'write').mockImplementation(function (
+      this: typeof probe,
+      ...args
+    ) {
+      writes++;
+      return Reflect.apply(whole, this, args);
+    });
+    await pack();
+    count.mockRestore();
+    const complete = await fs.readFile(zipPath());
+
+    for (let short = 1; short <= writes; short++) {
+      let nth = 0;
+      const full = vi.spyOn(handles, 'write').mockImplementation(function (
+        this: typeof probe,
+        ...args
+      ) {
+        nth++;
+        const [data] = args as unknown as [Buffer];
+        if (nth === short) return Reflect.apply(whole, this, [data.subarray(0, 1)]);
+        if (nth > short) return Promise.reject(new Error('ENOSPC: no space left on device'));
+        return Reflect.apply(whole, this, args);
+      });
+      const made = await pack().then(
+        () => true,
+        () => false,
+      );
+      full.mockRestore();
+      // Said to be a pack only when it is one, to the last byte.
+      if (made) expect(await fs.readFile(zipPath())).toEqual(complete);
+    }
   });
 });
