@@ -2,7 +2,7 @@
 
 **English** · [Polski](PRIVACY.pl.md)
 
-**Last updated: 2026-10-06**
+**Last updated: 2026-12-28**
 
 This document describes every piece of data Raven Forge stores, every server it
 contacts, and what it sends there. It is written from the source code, not from
@@ -189,6 +189,7 @@ All of it honours the proxy configured in **Settings → Network**.
 | `login.microsoftonline.com`                        | Microsoft's own sign-in page opens in a separate window. **You type your credentials into Microsoft's page; the launcher cannot read them.** It receives only an authorization code, which it exchanges for tokens using PKCE. |
 | `user.auth.xboxlive.com`, `xsts.auth.xboxlive.com` | The Microsoft access token, to obtain an Xbox Live token.                                                                                                                                                                      |
 | `api.minecraftservices.com`                        | The Xbox token, to obtain a Minecraft session. Returns your UUID, username and skin URL.                                                                                                                                       |
+| `textures.minecraft.net`                           | Nothing but the request itself, for the picture of your skin on the Accounts page. The address is the one Minecraft Services gave for it.                                                                                      |
 
 The launcher requests exactly two OAuth scopes: `XboxLive.signin` and
 `offline_access`. It cannot read your email, your contacts, or anything else in
@@ -198,11 +199,11 @@ your Microsoft account.
 
 ### To install and run the game
 
-| Host                                                                                                                   | When                              | What is sent                                |
-| ---------------------------------------------------------------------------------------------------------------------- | --------------------------------- | ------------------------------------------- |
-| `piston-meta.mojang.com`, `resources.download.minecraft.net`, Mojang's library servers                                 | Installing or launching a version | Nothing but the request itself.             |
-| `api.adoptium.net`                                                                                                     | Installing a managed Java runtime | The Java version, your OS and architecture. |
-| `meta.fabricmc.net`, `meta.quiltmc.org`, `maven.minecraftforge.net`, `files.minecraftforge.net`, `maven.neoforged.net` | Installing a mod loader           | Nothing but the request itself.             |
+| Host                                                                                                                                                              | When                              | What is sent                                |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- | ------------------------------------------- |
+| `piston-meta.mojang.com`, `piston-data.mojang.com`, `libraries.minecraft.net`, `resources.download.minecraft.net`                                                 | Installing or launching a version | Nothing but the request itself.             |
+| `api.adoptium.net`, which leads to `github.com` and `release-assets.githubusercontent.com`                                                                        | Installing a managed Java runtime | The Java version, your OS and architecture. |
+| `meta.fabricmc.net`, `maven.fabricmc.net`, `meta.quiltmc.org`, `maven.quiltmc.org`, `maven.minecraftforge.net`, `files.minecraftforge.net`, `maven.neoforged.net` | Installing a mod loader           | Nothing but the request itself.             |
 
 ### To find and install content
 

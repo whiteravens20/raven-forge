@@ -703,7 +703,7 @@
   "privacy.dest.body": "Poproszenie o cokolwiek dowolnego komputera w internecie mówi mu Twój adres IP — numer, który Twój dostawca przypisał Twojemu łączu. Dzieje się tak przy każdej otwartej stronie i przy wszystkim poniżej. Nic więcej o Tobie tam nie idzie.",
   "privacy.dest.nothing": "Tylko prośba o pliki. Nic o Tobie.",
   "privacy.dest.auth.who": "Microsoft, Xbox i Mojang",
-  "privacy.dest.auth.when": "gdy logujesz się przez Microsoft",
+  "privacy.dest.auth.when": "gdy logujesz się przez Microsoft i gdy pokazuje Twoją skórkę",
   "privacy.dest.auth.sends": "Logujesz się na stronie samego Microsoftu, w osobnym oknie — launcher nigdy nie widzi Twojego hasła. Wracają z niej Twoja nazwa gracza, skórka i zgoda na uruchomienie gry. W trybie offline nie dzieje się to w ogóle.",
   "privacy.dest.mojang.who": "Mojang",
   "privacy.dest.mojang.when": "przy instalacji i uruchamianiu gry",
