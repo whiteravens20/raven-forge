@@ -63,6 +63,9 @@ export function isSafeFileName(value: string): boolean {
  * directory itself, so such a URL silently targeted `mods/` rather than a file
  * in it. And the `?? \`${id}.jar\`` guard behind it could never fire, because
  * `path.basename` returns a string and never null or undefined.
+ *
+ * Only a name with the extension it is to have. An address can end in `/download`,
+ * and a mod saved under that is one the game does not load: it goes by the `.jar`.
  */
 export function fileNameFromUrl(url: string, fallbackId: string, extension: string): string {
   const last = new URL(url).pathname.split('/').pop() ?? '';
@@ -74,7 +77,7 @@ export function fileNameFromUrl(url: string, fallbackId: string, extension: stri
   } catch {
     /* malformed escape — judge the raw form */
   }
-  if (isSafeFileName(decoded)) return decoded;
+  if (isSafeFileName(decoded) && decoded.toLowerCase().endsWith(extension)) return decoded;
 
   return `${fallbackId.replace(/[^a-zA-Z0-9._-]/g, '_')}${extension}`;
 }

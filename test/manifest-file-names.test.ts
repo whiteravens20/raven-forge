@@ -85,6 +85,17 @@ describe('fileNameFromUrl', () => {
     expect(fileNameFromUrl('https://cdn/data/x/', 'sodium', '.jar')).toBe('sodium.jar');
   });
 
+  it('falls back when what it ends in is not a file of that kind', () => {
+    // Saved as `download`, the mod was in the folder and in no game: what is
+    // loaded goes by the extension.
+    expect(fileNameFromUrl('https://files.example/42/download', 'sodium', '.jar')).toBe(
+      'sodium.jar',
+    );
+    expect(fileNameFromUrl('https://files.example/Sodium.JAR', 'sodium', '.jar')).toBe(
+      'Sodium.JAR',
+    );
+  });
+
   it('does not let a percent-encoded separator through', () => {
     expect(fileNameFromUrl('https://cdn/%2e%2e%2fevil.jar', 'sodium', '.jar')).toBe('sodium.jar');
   });
