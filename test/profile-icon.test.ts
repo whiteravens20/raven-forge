@@ -85,6 +85,30 @@ describe('setProfileIcon', () => {
     expect(await icons.getProfileIconDataUrl(profile.id)).toMatch(/^data:image\/png;base64,/);
   });
 
+  it('keeps the picture that was there when the new one cannot be copied', async () => {
+    await icons.setProfileIcon(profile.id, await put('avatar.png'));
+    const next = await put('other.gif');
+    // As when the stick it is on is pulled out: there a moment ago, and then not.
+    vi.spyOn(fs, 'copyFile').mockRejectedValueOnce(new Error('EIO: i/o error'));
+
+    await expect(icons.setProfileIcon(profile.id, next)).rejects.toThrow(/EIO/);
+    vi.restoreAllMocks();
+
+    expect(await icons.getProfileIconDataUrl(profile.id)).toMatch(/^data:image\/png;base64,/);
+    expect(
+      (await fs.readdir(path.dirname(iconFile()))).filter((name) => name.startsWith('icon')),
+    ).toEqual(['icon.png']);
+  });
+
+  it('leaves one picture when the new one is of another type', async () => {
+    await icons.setProfileIcon(profile.id, await put('avatar.png'));
+    await icons.setProfileIcon(profile.id, await put('other.gif'));
+
+    expect(
+      (await fs.readdir(path.dirname(iconFile()))).filter((name) => name.startsWith('icon')),
+    ).toEqual(['icon.gif']);
+  });
+
   it('accepts every extension it advertises', async () => {
     for (const ext of ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg']) {
       await expect(icons.setProfileIcon(profile.id, await put(`a${ext}`))).resolves.toBeTruthy();
