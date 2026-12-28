@@ -659,6 +659,11 @@ async function move(
           `(${arrived.length} of ${sent.length} entries, ${totalSize(arrived)} of ${totalSize(sent)} bytes)`,
       );
     }
+
+    // Everything is in place. The pointer moves, and once it has the target is
+    // the data. A pointer that cannot be written is a failure like any other, and
+    // is undone like one: the launcher goes on in the folder it knows.
+    await writeDataRootPointer(target);
   } catch (err) {
     const stranded = await undo();
     const reason = err instanceof Error ? err.message : String(err);
@@ -670,9 +675,6 @@ async function move(
     );
   }
 
-  // Everything is in place. The pointer moves, and from this line the target
-  // is the data.
-  await writeDataRootPointer(target);
   await fs.rm(path.join(target, MOVE_MARKER), { force: true }).catch(() => undefined);
   await fs.rm(path.join(source, MOVE_MARKER), { force: true }).catch(() => undefined);
 
