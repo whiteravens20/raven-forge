@@ -9,6 +9,7 @@ import { log } from '../../main/logger';
 import { paths } from '../config/paths';
 import { ADOPTIUM_API } from '../../shared/constants';
 import { parseJavaVersion } from '../minecraft/java-requirement';
+import { renameIntoPlace } from '../util/atomic-file';
 import { RefusedError } from '../util/refusal';
 import { emitProgress } from '../util/progress';
 import { downloadToFile } from '../net/download';
@@ -434,7 +435,7 @@ async function extractArchive(
     }
 
     await fs.rm(destDir, { recursive: true, force: true });
-    await fs.rename(staging, destDir);
+    await renameIntoPlace(staging, destDir);
   } catch (err) {
     await fs.rm(staging, { recursive: true, force: true });
     throw err;

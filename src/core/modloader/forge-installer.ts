@@ -36,7 +36,7 @@ import { ensureJavaVersion, resolveChosenJava } from '../java/java-manager';
 import { ensureClientJar, parseMavenCoords } from '../minecraft/asset-downloader';
 import { loaderCacheDir } from './loader-paths';
 import { isLoaderProfileComplete, loaderProfilePath } from './loader-profile';
-import { writeJsonAtomic } from '../util/atomic-file';
+import { renameIntoPlace, writeJsonAtomic } from '../util/atomic-file';
 import { serializeByKey } from '../util/serialize';
 import { RefusedError } from '../util/refusal';
 import { resolveWithin } from '../util/safe-path';
@@ -582,7 +582,7 @@ async function extractEntry(
     });
     if (!found) return null;
     const made = { sha1: await hashFile(part, 'sha1'), size: (await fs.stat(part)).size };
-    await fs.rename(part, dest);
+    await renameIntoPlace(part, dest);
     return made;
   } finally {
     await fs.rm(part, { force: true });

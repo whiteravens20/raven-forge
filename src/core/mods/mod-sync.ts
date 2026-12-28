@@ -20,7 +20,7 @@ import { resolveDependencies } from './compatibility';
 import { acceptedLoaders } from '../../shared/constants';
 import { downloadToFile } from '../net/download';
 import { assertSecureAnswer, readJsonCapped } from '../net/json';
-import { writeJsonAtomic } from '../util/atomic-file';
+import { renameIntoPlace, writeJsonAtomic } from '../util/atomic-file';
 import { forEachConcurrently } from '../util/concurrency';
 import { emitProgress, withProgress } from '../util/progress';
 import { syncContentFromManifest } from './content-manager';
@@ -440,7 +440,7 @@ async function fetchModEntry(
     try {
       await fs.copyFile(resolved.localPath, part);
       await verifyDownload(part, hashes, entry.name);
-      await fs.rename(part, destPath);
+      await renameIntoPlace(part, destPath);
     } catch (err) {
       await fs.rm(part, { force: true });
       throw err;

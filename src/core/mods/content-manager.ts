@@ -5,7 +5,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { log } from '../../main/logger';
 import { paths } from '../config/paths';
-import { writeJsonAtomic } from '../util/atomic-file';
+import { renameIntoPlace, writeJsonAtomic } from '../util/atomic-file';
+import { throwIfCancelled } from '../util/cancellation';
 import { serializeByKey } from '../util/serialize';
 import { getVersion, getModVersions, getProjectTitle, primaryFile } from './modrinth-api';
 import { getProfile } from '../profiles/profile-manager';
@@ -264,7 +265,7 @@ export async function addContentFromFile(
       const part = `${dest}.part`;
       try {
         await fs.copyFile(filePath, part);
-        await fs.rename(part, dest);
+        await renameIntoPlace(part, dest);
       } catch (err) {
         await fs.rm(part, { force: true });
         throw err;

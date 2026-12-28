@@ -5,6 +5,7 @@ import path from 'node:path';
 import { createWriteStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { log } from '../../main/logger';
+import { renameIntoPlace } from '../util/atomic-file';
 import { CancelledError, isCancellation, throwIfCancelled } from '../util/cancellation';
 import { RefusedError } from '../util/refusal';
 import { forEachConcurrently } from '../util/concurrency';
@@ -170,7 +171,7 @@ async function downloadAnyOf(
         `sha1 mismatch for ${path.basename(dest)}: expected one of ${accepted.join(', ')}, got ${actual}`,
       );
     }
-    await fs.rename(unchecked, dest);
+    await renameIntoPlace(unchecked, dest);
   } catch (err) {
     await fs.rm(unchecked, { force: true });
     throw err;
@@ -416,7 +417,7 @@ async function extractNatives(
     const part = `${dest}.part`;
     try {
       await pipeline(await openEntry(zip, entry), createWriteStream(part));
-      await fs.rename(part, dest);
+      await renameIntoPlace(part, dest);
     } catch (err) {
       await fs.rm(part, { force: true });
       throw err;
