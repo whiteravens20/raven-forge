@@ -849,6 +849,14 @@ async function runSync(profileId: string, supplied?: ModManifest): Promise<void>
       }
     };
 
+    // A build that is there already may have come with a sync that could not take
+    // away the one before it — Windows refuses while the game has that open. It is
+    // asked for here because no download will: until this, both stayed in the
+    // folder for good, and only the new one was on any list.
+    for (const planned of plannedMods) {
+      if (planned.present) await dropReplaced(planned, planned.enabled);
+    }
+
     // As many at a time as the downloads setting says. That setting was only
     // ever read for the game's own libraries and assets, so a pack of two
     // hundred mods came down one file after another whatever it was set to.
