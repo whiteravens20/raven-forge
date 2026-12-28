@@ -24,6 +24,7 @@ import type {
   ProgressEvent,
 } from '../../shared/ipc-types';
 import { isLaunchInProgress } from '../minecraft/game-launcher';
+import { renameIntoPlace } from '../util/atomic-file';
 import { hasActiveJobs } from '../util/cancellation';
 import {
   dataRoot,
@@ -486,6 +487,21 @@ export async function applyDataRoot(
   chosen: string,
   onProgress?: Progress,
 ): Promise<DataRootMoveResult> {
+  if (moving) throw new Error('The data directory is already being moved');
+  if (dataInUse()) throw new Error(`Cannot use ${chosen}: gameRunning`);
+
+  // What an earlier move could not put back comes back first. It lies in the
+  // folder that move was going to and nowhere else, and this move either takes
+  // that folder for half a copy and clears it, or goes somewhere else and leaves
+  // nothing that says where the rest is.
+  const stranded = recoverInterruptedMove(dataRoot());
+  if (stranded.length > 0) {
+    throw new Error(
+      `An earlier move left these behind, and they could not be brought back: ` +
+        `${stranded.join(', ')}. Close whatever has them open and try again. Nothing was moved.`,
+    );
+  }
+
   const surveyed = await survey(chosen);
   const { plan } = surveyed;
   if (plan.problem) throw new Error(`Cannot use ${plan.target}: ${plan.problem}`);
@@ -558,9 +574,15 @@ async function move(
     }
     const stranded: string[] = [];
     for (const entry of renamed.reverse()) {
-      await fs.rename(path.join(target, entry), path.join(source, entry)).catch(() => {
-        stranded.push(entry);
-      });
+      const there = path.join(target, entry);
+      const here = path.join(source, entry);
+      // Waited for on Windows, where something may be looking at what has only
+      // just arrived. A name that is taken here again is what `bringBack` is for.
+      const back = await renameIntoPlace(there, here).then(
+        () => true,
+        () => bringBack(there, here),
+      );
+      if (!back) stranded.push(entry);
     }
     // With something stranded both markers stay: the next start reads the one
     // here and tries once more to bring those entries back.
@@ -574,7 +596,9 @@ async function move(
 
   try {
     // What an earlier, unfinished attempt left at the target, or the empty
-    // shell of a launcher that only ever stood in there.
+    // shell of a launcher that only ever stood in there. Nothing here is the only
+    // one of its kind: what an attempt had carried and not put back was brought
+    // back before this move began.
     if (plan.replacesDebris) {
       for (const entry of await movableEntries(target)) {
         await fs.rm(path.join(target, entry), { recursive: true, force: true });
@@ -663,55 +687,119 @@ async function move(
   return { target, leftovers };
 }
 
+/** Whether `a` and `b` are on one volume. Not known counts as yes: then they are looked at. */
+function onOneVolume(a: string, b: string): boolean {
+  try {
+    return fsSync.statSync(a).dev === fsSync.statSync(b).dev;
+  } catch {
+    return true;
+  }
+}
+
+/** What is at `target`, a link as itself, or null where there is nothing. */
+function lookAt(target: string): fsSync.Stats | null {
+  try {
+    return fsSync.lstatSync(target);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Bring back what is only `there`, and say whether all of it came.
+ *
+ * What has no counterpart `here` is renamed across. Where both have a folder of
+ * that name it is gone through in turn, because a folder that is here again need
+ * not be the one that went away: every start makes the launcher's own ones, and
+ * a game started in the meantime makes a profile's. A file both have is left
+ * where it is, since the one here is the one that has been used since.
+ */
+function bringBack(there: string, here: string): boolean {
+  const found = lookAt(there);
+  if (!found) return true;
+  const present = lookAt(here);
+  try {
+    if (!present) {
+      fsSync.renameSync(there, here);
+      return true;
+    }
+    if (!found.isDirectory() || !present.isDirectory()) return true;
+    return fsSync
+      .readdirSync(there)
+      .map((name) => bringBack(path.join(there, name), path.join(here, name)))
+      .every(Boolean);
+  } catch (err) {
+    log.warn(`Could not bring ${there} back to ${here}:`, err);
+    return false;
+  }
+}
+
+/** Take the mark of a move away, where that can be done; it is looked at again otherwise. */
+function removeMarker(dir: string): void {
+  try {
+    fsSync.rmSync(path.join(dir, MOVE_MARKER), { force: true });
+  } catch (err) {
+    log.warn(`Could not remove ${path.join(dir, MOVE_MARKER)}:`, err);
+  }
+}
+
 /**
  * Put back a move that was cut off before it finished.
  *
- * Run at startup, before anything reads the data. A move that renames its
- * entries one at a time can be stopped between two of them — a power cut, the
- * process killed — and then the launcher's root holds half its data and the
- * other half is in a folder nothing points at: every profile listed, no worlds
- * in any of them. The marker the move left names that folder, and whatever of
- * the launcher's is there and missing here is brought back.
+ * Run at startup, before anything reads the data, and before another move. A move
+ * that renames its entries one at a time can be stopped between two of them — a
+ * power cut, the process killed — and then the launcher's root holds half its
+ * data and the other half is in a folder nothing points at: every profile listed,
+ * no worlds in any of them. The marker the move left names that folder, and
+ * whatever of the launcher's is there and missing here is brought back.
  *
  * Synchronous because of when it runs. Only ever renames: a move that had to
  * copy never removed an original before it finished, so there is nothing of
- * that kind to bring back.
+ * that kind to bring back, and between two volumes nothing is looked for.
+ *
+ * The marker here is all that says where the rest is, so it stays until the rest
+ * is back: while something in there is held open, and while the folder cannot be
+ * looked into at all. It used to go after the first try, whatever had come of it.
+ *
+ * @returns what is known to be in the other folder still, by its path there
  */
-export function recoverInterruptedMove(root: string): void {
-  const marker = path.join(root, MOVE_MARKER);
+export function recoverInterruptedMove(root: string): string[] {
   let line: string;
   try {
-    line = fsSync.readFileSync(marker, 'utf-8').trim();
+    line = fsSync.readFileSync(path.join(root, MOVE_MARKER), 'utf-8').trim();
   } catch {
-    return; // no move was under way
+    return []; // no move was under way
   }
 
   if (line.startsWith(MOVING_TO)) {
     // This is the folder the data was leaving, and it is still the root: the
     // move never got as far as pointing anywhere else.
     const other = line.slice(MOVING_TO.length);
-    let names: string[] = [];
-    try {
-      if (path.isAbsolute(other)) names = fsSync.readdirSync(other).filter(isMovable);
-    } catch {
-      /* the other end is not reachable; what is here is what there is */
-    }
-    for (const name of names) {
-      const here = path.join(root, name);
-      if (fsSync.existsSync(here)) continue;
+    if (path.isAbsolute(other) && onOneVolume(root, other)) {
+      let names: string[];
       try {
-        fsSync.renameSync(path.join(other, name), here);
-      } catch {
-        /* on another volume: it was a copy, and the original is here already */
+        names = fsSync.readdirSync(other).filter(isMovable);
+      } catch (err) {
+        // Not there is a drive that is not plugged in, or a folder somebody has
+        // deleted since, and neither is something to wait for before a move.
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+        log.warn(`Could not look into ${other} for what a move left there:`, err);
+        return [other];
       }
+      const stranded = names
+        .filter((name) => !bringBack(path.join(other, name), path.join(root, name)))
+        .map((name) => path.join(other, name));
+      if (stranded.length > 0) return stranded;
     }
     // The other end keeps its marker: what is left there is half a copy, and
     // the marker is what says so to the next attempt.
   } else if (line.startsWith(MOVING_FROM)) {
     // This is where the data was going, and it is the root: the move finished
-    // all but its tidying up. The folder it left has nothing more to say.
+    // all but its tidying up. The folder it left has nothing more to say, and
+    // where it can no longer be written to it may go on saying it.
     const other = line.slice(MOVING_FROM.length);
-    if (path.isAbsolute(other)) fsSync.rmSync(path.join(other, MOVE_MARKER), { force: true });
+    if (path.isAbsolute(other)) removeMarker(other);
   }
-  fsSync.rmSync(marker, { force: true });
+  removeMarker(root);
+  return [];
 }
