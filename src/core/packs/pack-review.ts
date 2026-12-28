@@ -6,6 +6,7 @@ import { MODRINTH_CDN_FILE } from '../../shared/constants';
 import { modManifestSchema } from '../../shared/manifest-schema';
 import { getSettings } from '../config/settings-manager';
 import { versionsByHash } from '../mods/modrinth-api';
+import { asWindowsReads } from '../util/safe-path';
 import { verifyManifestSignature } from '../updater/manifest-verify';
 import type { SignedManifest } from '../updater/canonical';
 import { log } from '../../main/logger';
@@ -32,7 +33,7 @@ const CODE_FILE = /^(?:(?:mods|coremods)\/.+\.(?:jar|zip|litemod)|.+\.jar)$/i;
 
 /** Whether what a pack puts at `where` is code, by the place it ends up in. */
 function isCode(where: string): boolean {
-  return CODE_FILE.test(path.posix.normalize(where.replaceAll('\\', '/')));
+  return CODE_FILE.test(asWindowsReads(path.posix.normalize(where.replaceAll('\\', '/'))));
 }
 
 /** What Modrinth is asked about, and how it is named when it does not know it. */

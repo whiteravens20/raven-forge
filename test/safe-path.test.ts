@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { containedPath, resolveWithin } from '../src/core/util/safe-path';
+import { asWindowsReads, containedPath, resolveWithin } from '../src/core/util/safe-path';
 
 /**
  * The rule that keeps an archive from writing outside the directory it is
@@ -119,6 +119,29 @@ describe('containedPath', () => {
     'refuses %j',
     (name) => {
       expect(() => containedPath(base, name)).toThrow(/outside the target directory/);
+    },
+  );
+});
+
+describe('asWindowsReads', () => {
+  it.each([
+    ['mods/Sodium.JAR', 'mods/sodium.jar'],
+    ['mods/sodium.jar.', 'mods/sodium.jar'],
+    ['mods/sodium.jar. . ', 'mods/sodium.jar'],
+    ['mods/sodium.jar::$DATA', 'mods/sodium.jar'],
+    ['mods./sodium.jar', 'mods/sodium.jar'],
+    ['config/a.b/c d.toml', 'config/a.b/c d.toml'],
+  ])('takes %s for %s', (written, read) => {
+    expect(asWindowsReads(written)).toBe(read);
+  });
+
+  it.skipIf(process.platform !== 'win32').each(['a.txt.', 'b.txt ', 'c.txt::$DATA'])(
+    'is right about %s',
+    async (name) => {
+      await fs.writeFile(path.join(base, name), 'here');
+
+      expect(await fs.readdir(base)).toEqual([asWindowsReads(name)]);
+      expect(await fs.readFile(path.join(base, asWindowsReads(name)), 'utf-8')).toBe('here');
     },
   );
 });

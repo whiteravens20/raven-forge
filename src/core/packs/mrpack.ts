@@ -7,7 +7,7 @@ import { constants as fsConstants } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { z } from 'zod';
 import { log } from '../../main/logger';
-import { isSymlink, resolveWithin } from '../util/safe-path';
+import { asWindowsReads, isSymlink, resolveWithin } from '../util/safe-path';
 import { eachEntry, openEntry } from '../util/zip-read';
 import type { ModLoaderType } from '../../shared/ipc-types';
 
@@ -280,9 +280,9 @@ export async function readMrpack(
     files.push({ ...entry, path: safe });
   }
 
-  // Case aside, because Windows puts it aside: there the two are one file.
-  const named = new Set(files.map((entry) => entry.path.toLowerCase()));
-  const own = overrides.filter((override) => !named.has(override.path.toLowerCase()));
+  // As Windows takes the names: there two that differ in case alone are one file.
+  const named = new Set(files.map((entry) => asWindowsReads(entry.path)));
+  const own = overrides.filter((override) => !named.has(asWindowsReads(override.path)));
 
   log.info(
     `Read pack ${index.name} ${index.versionId}: ${files.length} files, ${own.length} overrides`,

@@ -73,6 +73,25 @@ export async function isSymlink(file: string): Promise<boolean> {
 }
 
 /**
+ * A relative path the way Windows takes it: for comparing two, and for telling what
+ * one is by its name.
+ *
+ * Case does not count there. What follows a colon names a part of the file before it,
+ * and dots and spaces at the end of a name are dropped.
+ */
+export function asWindowsReads(relative: string): string {
+  return relative
+    .split('/')
+    .map((name) => {
+      const [file] = name.split(':', 1);
+      let end = file.length;
+      while (end > 0 && '. '.includes(file[end - 1])) end--;
+      return file.slice(0, end).toLowerCase();
+    })
+    .join('/');
+}
+
+/**
  * Whether a relative path climbs out of where it starts.
  *
  * By its first component, not by its first two characters: `..cache/x.json` is
