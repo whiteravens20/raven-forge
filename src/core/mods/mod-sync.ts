@@ -921,12 +921,18 @@ async function runSync(profileId: string, supplied?: ModManifest): Promise<void>
       if (version) appliedConfigs[config.path] = version;
     }
 
-    // The resource packs and shaders below take no signal of their own, so this
-    // is the last point at which a cancel is still honoured.
-    throwIfCancelled(signal, 'Sync');
     const mcVersion = manifest.minecraftVersion;
-    await syncContentFromManifest('resourcepacks', profileId, manifest.resourcePacks, mcVersion);
-    await syncContentFromManifest('shaders', profileId, manifest.shaders, mcVersion);
+    for (const [kind, shippedContent] of [
+      ['resourcepacks', manifest.resourcePacks],
+      ['shaders', manifest.shaders],
+    ] as const) {
+      throwIfCancelled(signal, 'Sync');
+      await syncContentFromManifest(kind, profileId, shippedContent, mcVersion, signal);
+    }
+    // The last point at which a cancel is honoured. One pressed while a shader
+    // came down is heard here: answered with yes and then forgotten, it left a
+    // launch to start the game.
+    throwIfCancelled(signal, 'Sync');
 
     // Mods the pack put here and no longer ships. They go, always: a profile
     // that follows a pack is meant to match it, and a mod the server dropped is

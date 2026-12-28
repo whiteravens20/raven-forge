@@ -299,12 +299,16 @@ export async function addContentFromFile(
  * Entries already present with a matching hash are left alone. Items
  * previously installed *from a manifest* that the manifest no longer lists are
  * removed; anything the user installed themselves is never touched.
+ *
+ * `signal` is the job of the sync this is part of. A resource pack can take
+ * minutes to come down, and a cancel is not to wait for that.
  */
 export async function syncContentFromManifest(
   kind: ContentKind,
   profileId: string,
   entries: Array<ResourcePackEntry | ShaderEntry>,
   mcVersion: string,
+  signal?: AbortSignal,
 ): Promise<number> {
   const dir = targetDir(kind, profileId);
   await fs.mkdir(dir, { recursive: true });
@@ -315,6 +319,7 @@ export async function syncContentFromManifest(
   const replaced: string[] = [];
 
   for (const entry of entries) {
+    throwIfCancelled(signal, 'Sync');
     const previous = existing.find((item) => item.id === entry.id);
 
     let downloadUrl: string;
@@ -380,6 +385,7 @@ export async function syncContentFromManifest(
 
     log.info(`Syncing ${kind.slice(0, -1)}: ${entry.name}`);
     await downloadToFile(downloadUrl, dest, {
+      signal,
       secure: true,
       verify: { hashes, label: entry.name },
     });
