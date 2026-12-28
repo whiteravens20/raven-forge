@@ -286,13 +286,24 @@ export async function getAuthState(): Promise<AuthState> {
   };
 }
 
+/**
+ * Put an account on the list, or bring the one that is there up to date.
+ *
+ * `renewing` is for a session that is being renewed, which is no sign-in: only an
+ * account that is still on the list is saved then. One that was logged out while
+ * the services were being asked came back by itself, tokens and all.
+ */
 export async function saveAccount(
   account: MinecraftAccount,
   refreshToken?: string,
   mcSession?: McSession,
+  { renewing = false }: { renewing?: boolean } = {},
 ): Promise<void> {
   await mutateStore(async (store) => {
     const idx = store.accounts.findIndex((a) => a.id === account.id);
+    if (idx < 0 && renewing) {
+      throw new Error('The account was logged out while its session was being renewed');
+    }
     if (idx >= 0) {
       store.accounts[idx] = account;
     } else {
