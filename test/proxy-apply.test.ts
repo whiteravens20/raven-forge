@@ -22,9 +22,20 @@ const closeAllConnections = vi.fn(async () => undefined);
 /** Dispatchers made for a proxy, in the order they were made. */
 const made: Array<{ url: string; close: ReturnType<typeof vi.fn> }> = [];
 const setGlobalDispatcher = vi.fn();
-const socksDispatcher = { kind: 'socks', close: async () => undefined };
-const proxyAgent = { kind: 'proxy-agent' };
-const direct = { kind: 'direct' };
+/** What each stand-in dispatcher was asked for. */
+const asked: Array<[string, string]> = [];
+const standIn = (kind: string) => ({
+  kind,
+  close: async () => undefined,
+  dispatch: (options: { origin: string }) => asked.push([kind, options.origin]),
+  // As undici has it: the same dispatcher, with another way through it.
+  compose(this: { dispatch: unknown }, wrap: (dispatch: unknown) => unknown) {
+    return { ...this, dispatch: wrap(this.dispatch) };
+  },
+});
+const socksDispatcher = standIn('socks');
+const proxyAgent = standIn('proxy-agent');
+const direct = standIn('direct');
 const logged: string[] = [];
 
 vi.mock('electron', () => ({
@@ -43,22 +54,21 @@ vi.mock('undici', () => ({
   getGlobalDispatcher: () => direct,
   setGlobalDispatcher,
   ProxyAgent: class {
-    kind = 'proxy-agent';
-    close = vi.fn(async () => undefined);
+    close!: ReturnType<typeof vi.fn>;
     constructor(public url: string) {
       // What the real one does with a name or password that is not valid
       // percent-encoding.
       const parsed = new URL(url);
       decodeURIComponent(parsed.username);
       decodeURIComponent(parsed.password);
-      Object.assign(this, proxyAgent);
+      Object.assign(this, proxyAgent, { close: vi.fn(async () => undefined) });
       made.push(this);
     }
   },
 }));
 vi.mock('../src/core/net/socks-dispatcher', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/core/net/socks-dispatcher')>();
-  return { isSocksProxy: actual.isSocksProxy, createSocksDispatcher: () => socksDispatcher };
+  return { ...actual, createSocksDispatcher: () => socksDispatcher };
 });
 
 const settings = (proxyUrl?: string) => ({ proxyUrl }) as GlobalSettings;
@@ -91,10 +101,28 @@ describe('applyProxySettings', () => {
 
   it('uses a SOCKS dispatcher rather than sending CONNECT at a SOCKS server', async () => {
     await applyProxySettings(settings('socks5://127.0.0.1:9050'));
-    expect(setGlobalDispatcher).toHaveBeenCalledWith(socksDispatcher);
+    expect(setGlobalDispatcher).toHaveBeenCalledWith(expect.objectContaining({ kind: 'socks' }));
     expect(setProxy).toHaveBeenCalledWith(
       expect.objectContaining({ proxyRules: 'socks5://127.0.0.1:9050' }),
     );
+  });
+
+  it('does not ask the proxy for what is on this computer', async () => {
+    asked.length = 0;
+    await applyProxySettings(settings('http://proxy.example.net:8080'));
+    const { dispatch } = setGlobalDispatcher.mock.lastCall![0] as ReturnType<typeof standIn>;
+
+    for (const origin of ['http://localhost:8000', 'http://127.0.0.1:8000', 'http://[::1]:8000']) {
+      dispatch({ origin });
+    }
+    dispatch({ origin: 'https://api.modrinth.com' });
+
+    expect(asked).toEqual([
+      ['direct', 'http://localhost:8000'],
+      ['direct', 'http://127.0.0.1:8000'],
+      ['direct', 'http://[::1]:8000'],
+      ['proxy-agent', 'https://api.modrinth.com'],
+    ]);
   });
 
   it('does not hand Chromium credentials it would ignore', async () => {
