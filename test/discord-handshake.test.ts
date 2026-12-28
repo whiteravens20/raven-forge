@@ -77,7 +77,9 @@ function waitForFrame(
   });
 }
 
-describe('onData (handshake framing)', () => {
+// Windows has named pipes in place of sockets in a folder, and those are shared
+// with a Discord that may be running.
+describe.skipIf(process.platform === 'win32')('onData (handshake framing)', () => {
   const originalPlatform = process.platform;
   const originalXdg = process.env.XDG_RUNTIME_DIR;
   const originalAppId = process.env.RAVENFORGE_DISCORD_APP_ID;
