@@ -114,7 +114,11 @@ export interface MrpackContents {
   modLoaderVersion?: string;
   /** Files this client needs, `unsupported` ones already dropped. */
   files: MrpackFile[];
-  /** What `overrides/` holds. The bytes stay in the archive until {@link applyOverrides}. */
+  /**
+   * What `overrides/` holds, but for what `files` names as well: that comes from
+   * the index or not at all. The bytes stay in the archive until
+   * {@link applyOverrides}.
+   */
   overrides: MrpackOverride[];
 }
 
@@ -276,8 +280,12 @@ export async function readMrpack(
     files.push({ ...entry, path: safe });
   }
 
+  // Case aside, because Windows puts it aside: there the two are one file.
+  const named = new Set(files.map((entry) => entry.path.toLowerCase()));
+  const own = overrides.filter((override) => !named.has(override.path.toLowerCase()));
+
   log.info(
-    `Read pack ${index.name} ${index.versionId}: ${files.length} files, ${overrides.length} overrides`,
+    `Read pack ${index.name} ${index.versionId}: ${files.length} files, ${own.length} overrides`,
   );
 
   return {
@@ -287,7 +295,7 @@ export async function readMrpack(
     minecraftVersion,
     ...readLoader(index.dependencies),
     files,
-    overrides,
+    overrides: own,
   };
 }
 

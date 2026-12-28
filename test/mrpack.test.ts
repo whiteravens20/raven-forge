@@ -144,6 +144,18 @@ describe('readMrpack', () => {
     ]);
   });
 
+  it('leaves what the index names to the index, whatever its case', async () => {
+    const result = await readMrpack(
+      await pack('named-twice', index({ files: [file({ path: 'mods/sodium.jar' })] }), {
+        'overrides/mods/sodium.jar': 'one',
+        'client-overrides/mods/Sodium.jar': 'two',
+        'overrides/mods/private-build.jar': 'three',
+      }),
+    );
+    expect(result.files.map((one) => one.path)).toEqual(['mods/sodium.jar']);
+    expect(result.overrides.map((one) => one.path)).toEqual(['mods/private-build.jar']);
+  });
+
   it('rejects a zip that is not a Modrinth pack', async () => {
     await expect(readMrpack(await pack('empty', null, { 'readme.txt': 'hi' }))).rejects.toThrow(
       /modrinth.index.json is missing/,
