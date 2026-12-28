@@ -79,6 +79,11 @@ export interface AppHome {
    * as the older build knew it.
    */
   browserDir: string;
+  /**
+   * Set when `RAVENFORGE_DATA_DIR` named the directory. Whatever is in it that is
+   * not the launcher's is somebody's, and stays where it is.
+   */
+  chosen?: true;
   /** Set when the old-named directory was renamed to the new one just now. */
   migratedFrom?: string;
   /**
@@ -238,7 +243,7 @@ export function resolveAppHome(
     } catch {
       /* not creatable: fall through to the ordinary home */
     }
-    if (isDirectory(dir)) return { dir, browserDir: path.join(dir, DIR_BROWSER) };
+    if (isDirectory(dir)) return { dir, browserDir: path.join(dir, DIR_BROWSER), chosen: true };
   }
 
   const home = path.join(appData, HOME_DIR_NAME);
@@ -278,12 +283,19 @@ export function resolveAppHome(
  *
  * Once, by construction: afterwards the directory exists and this returns at
  * its first line.
+ *
+ * Never in a folder that somebody chose. The builds that scattered those files
+ * put them in the system's application data whatever `RAVENFORGE_DATA_DIR` said,
+ * so a folder it names has none of them to tidy away. What it has is the program
+ * itself, the script that starts it, or everything else on a stick, and all of
+ * that used to be moved into `browser/` at the first start.
  */
 export function fileBrowserDataAway(home: AppHome): void {
   if (home.browserDir === home.dir) return;
   if (isDirectory(home.browserDir)) return;
 
   fs.mkdirSync(home.browserDir, { recursive: true });
+  if (home.chosen) return;
 
   let entries: string[];
   try {
