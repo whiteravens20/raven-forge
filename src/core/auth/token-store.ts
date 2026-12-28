@@ -33,7 +33,7 @@ export interface McSession {
  */
 interface StoredMcSession {
   expiresAt: number;
-  /** Present only when the keychain refused the write. */
+  /** Present only when the keychain refused the write, and then the newer of the two. */
   accessToken?: string;
 }
 
@@ -349,8 +349,12 @@ export async function getRefreshToken(accountId: string): Promise<string | undef
   // The file first, as for a session below. Reading it is what lifts a token an
   // older build left there into the keychain; asked the other way round, the
   // token had moved between the two looks and was found in neither.
+  //
+  // And the file's word before the keychain's. A token is in there only because
+  // the keychain would not take it, and what the keychain has still is the one it
+  // took before: on Windows a longer token is enough for that.
   const store = await readStore();
-  return (await getSecret(refreshKey(accountId))) || store.refreshTokens[accountId];
+  return store.refreshTokens[accountId] || (await getSecret(refreshKey(accountId))) || undefined;
 }
 
 export async function getAccount(accountId: string): Promise<MinecraftAccount | undefined> {
@@ -364,8 +368,9 @@ export async function getMcSession(accountId: string): Promise<McSession | undef
   if (!stored) return undefined;
 
   // A token we can no longer read is indistinguishable from an expired one —
-  // reporting it as missing makes the caller re-run the refresh chain.
-  const accessToken = (await getSecret(sessionKey(accountId))) ?? stored.accessToken;
+  // reporting it as missing makes the caller re-run the refresh chain. The file's
+  // before the keychain's, as above: the expiry beside it is of that one.
+  const accessToken = stored.accessToken ?? (await getSecret(sessionKey(accountId)));
   if (!accessToken) return undefined;
 
   return { accessToken, expiresAt: stored.expiresAt };
