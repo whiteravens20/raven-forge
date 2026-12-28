@@ -10,12 +10,13 @@ import { errorText } from '../util/error-text';
 import { RefusedError } from '../util/refusal';
 import { eachEntry } from '../util/zip-read';
 import { isSameFile } from '../util/same-file';
+import { renameIntoPlace } from '../util/atomic-file';
 import { isSafeFileName } from '../../shared/manifest-schema';
 import { isProject } from '../../shared/mod-identity';
 import { loaderLabel } from '../../shared/labels';
 import type { InstalledMod, ModAddition, ModLoaderType } from '../../shared/ipc-types';
 import { hashFile } from './integrity';
-import { isSameModFile, modFilePath, mutateLockFile } from './lock-file';
+import { isSameModFile, modFilePath, mutateLockFile, readLockFile } from './lock-file';
 import { installRequiredDependencies } from './mod-sync';
 import { getProjectTitle, versionsByHash, type ModrinthVersion } from './modrinth-api';
 
@@ -128,22 +129,33 @@ export async function addModFromFile(profileId: string, filePath: string): Promi
     ? await getProjectTitle(known.project_id).catch(() => fileName.replace(/\.jar$/i, ''))
     : fileName.replace(/\.jar$/i, '');
 
-  await fs.mkdir(modsDir, { recursive: true });
-  const mod = await mutateLockFile(profileId, async (mods) => {
-    // The entry this stands in for: a file of the same name, or another build
-    // of the same project — two of those in one folder and the loader stops
-    // at "duplicate mod" before the game has drawn anything.
+  // The entry this stands in for: a file of the same name, or another build
+  // of the same project — two of those in one folder and the loader stops
+  // at "duplicate mod" before the game has drawn anything.
+  const standsInFor = (mods: InstalledMod[]): number => {
     const idx = mods.findIndex(
       (m) =>
         isSameModFile(m.fileName, fileName) || (known && isProject(m, known.project_id)) || false,
     );
-    const existing = idx >= 0 ? mods[idx] : undefined;
-    if (existing?.fromManifest) {
+    if (idx >= 0 && mods[idx].fromManifest) {
       throw new RefusedError(
-        { key: 'contentError.ownedByPack', vars: { name: existing.name } },
-        `${existing.name} belongs to the pack this profile follows`,
+        { key: 'contentError.ownedByPack', vars: { name: mods[idx].name } },
+        `${mods[idx].name} belongs to the pack this profile follows`,
       );
     }
+    return idx;
+  };
+
+  // What it cannot start without, when Modrinth says what that is — the same as
+  // for a mod picked out of the search, and first for the same reason. A file that
+  // is going to be refused is refused before anything is fetched for it.
+  standsInFor(await readLockFile(profileId));
+  const dependencies = known ? await installRequiredDependencies(profileId, known) : [];
+
+  await fs.mkdir(modsDir, { recursive: true });
+  const mod = await mutateLockFile(profileId, async (mods) => {
+    const idx = standsInFor(mods);
+    const existing = idx >= 0 ? mods[idx] : undefined;
 
     // Switched off stays switched off: a newer copy of a mod the player turned
     // off is not a decision to turn it on again.
@@ -153,23 +165,28 @@ export async function addModFromFile(profileId: string, filePath: string): Promi
     // A jar already lying where it would go is listed as it lies. That is how
     // one dropped into the folder by hand gets onto the list, and copying a
     // file onto itself would empty it.
-    if (!(await isSameFile(filePath, dest))) {
-      if (existing) {
-        const previous = modFilePath(modsDir, existing.fileName, existing.enabled);
-        if (previous !== dest && !(await isSameFile(filePath, previous))) {
-          await fs.rm(previous, { force: true });
-        }
-      }
+    if (await isSameFile(path.dirname(filePath), modsDir)) {
+      // In the folder and under another name than it is to have: a newer build of
+      // a mod that is switched off. A copy would leave this one where the game
+      // loads it, with the list saying that it is off.
+      if (!(await isSameFile(filePath, dest))) await renameIntoPlace(filePath, dest);
+    } else {
       // Beside its name and renamed onto it, so a copy that stops half-way
       // leaves no half of a jar for the loader to choke on.
       const part = `${dest}.part`;
       try {
         await fs.copyFile(filePath, part);
-        await fs.rename(part, dest);
+        await renameIntoPlace(part, dest);
       } catch (err) {
         await fs.rm(part, { force: true });
         throw err;
       }
+    }
+    // The build it stands in for goes once this one is in its place, whether this
+    // one was brought there or lay there already.
+    if (existing) {
+      const previous = modFilePath(modsDir, existing.fileName, existing.enabled);
+      if (!(await isSameFile(previous, dest))) await fs.rm(previous, { force: true });
     }
 
     const added: InstalledMod = known
@@ -197,9 +214,5 @@ export async function addModFromFile(profileId: string, filePath: string): Promi
     return added;
   });
   log.info(`Added mod ${mod.name} to profile ${profileId} from a file (${fileName})`);
-
-  // What it cannot start without, when Modrinth says what that is — the same
-  // as for a mod picked out of the search, and for the same reason.
-  const dependencies = known ? await installRequiredDependencies(profileId, known) : [];
   return { name: mod.name, dependencies };
 }

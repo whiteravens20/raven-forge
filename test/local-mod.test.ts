@@ -336,3 +336,58 @@ describe('addModFromFile', () => {
     await expect(fs.stat(path.join(root, 'data', 'profiles', 'ghost'))).rejects.toThrow();
   });
 });
+
+describe('what a mod from a file needs', () => {
+  it('comes before the mod, so that a file is not added without it', async () => {
+    const file = await jarOnDisk('sodium-fabric-0.6.5.jar', FABRIC_MOD);
+    await publishedAs(file, { id: 'sodium-065', project_id: 'AANobbMI', version_number: '0.6.5' });
+    installRequiredDependencies.mockRejectedValue(new Error('Download failed (503)'));
+
+    await expect(local.addModFromFile('fabric', file)).rejects.toThrow(/503/);
+
+    await expect(fs.readdir(modsDir('fabric'))).rejects.toThrow();
+    await expect(readLock('fabric')).rejects.toThrow();
+  });
+
+  it('is not fetched for a file that is refused', async () => {
+    const file = await jarOnDisk('sodium-fabric-0.6.5.jar', FABRIC_MOD);
+    await publishedAs(file, { id: 'sodium-065', project_id: 'AANobbMI', version_number: '0.6.5' });
+    await fs.mkdir(path.dirname(lockFile('fabric')), { recursive: true });
+    const shipped = {
+      id: 'sodium',
+      projectId: 'AANobbMI',
+      name: 'Sodium',
+      version: '0.6.0',
+      source: 'modrinth',
+      fileName: 'sodium-0.6.0.jar',
+      enabled: true,
+      fromManifest: true,
+    };
+    await fs.writeFile(lockFile('fabric'), JSON.stringify([shipped]));
+
+    await expect(local.addModFromFile('fabric', file)).rejects.toThrow(/belongs to the pack/);
+    expect(installRequiredDependencies).not.toHaveBeenCalled();
+  });
+});
+
+describe('a newer build of a mod that is switched off', () => {
+  it('is switched off too when it was dropped into the mods folder', async () => {
+    const first = await jarOnDisk('sodium-fabric-0.6.0.jar', FABRIC_MOD);
+    await publishedAs(first, { id: 'sodium-060', project_id: 'AANobbMI', version_number: '0.6.0' });
+    await local.addModFromFile('fabric', first);
+    const listed = await readLock('fabric');
+    await fs.writeFile(lockFile('fabric'), JSON.stringify([{ ...listed[0], enabled: false }]));
+    const inFolder = path.join(modsDir('fabric'), 'sodium-fabric-0.6.0.jar');
+    await fs.rename(inFolder, `${inFolder}.disabled`);
+
+    const newer = await jarOnDisk('sodium-fabric-0.6.5.jar', { ...FABRIC_MOD, 'New.class': 'x' });
+    await publishedAs(newer, { id: 'sodium-065', project_id: 'AANobbMI', version_number: '0.6.5' });
+    const dropped = path.join(modsDir('fabric'), 'sodium-fabric-0.6.5.jar');
+    await fs.copyFile(newer, dropped);
+    await local.addModFromFile('fabric', dropped);
+
+    // The game loads by the extension: a `.jar` left here would be in the game.
+    expect(await fs.readdir(modsDir('fabric'))).toEqual(['sodium-fabric-0.6.5.jar.disabled']);
+    expect(await readLock('fabric')).toMatchObject([{ version: '0.6.5', enabled: false }]);
+  });
+});
