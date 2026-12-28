@@ -388,7 +388,13 @@ export function HomePage() {
         {/* Live console */}
         {selectedId && settings?.showLiveConsole && isConsoleVisible && (
           <div className="w-full max-w-2xl">
-            <LiveConsole profileId={selectedId} onClose={() => toggleConsole(selectedId, false)} />
+            {/* One for each profile. The same one, told another profile, went on
+                showing what the game of the first had printed. */}
+            <LiveConsole
+              key={selectedId}
+              profileId={selectedId}
+              onClose={() => toggleConsole(selectedId, false)}
+            />
           </div>
         )}
       </div>
