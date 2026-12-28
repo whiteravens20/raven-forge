@@ -85,6 +85,7 @@ raven-forge/
         ├── validators.ts         # Zod schemas for settings + profiles
         ├── memory.ts             # what of the machine's RAM a profile may take
         ├── manifest-schema.ts    # Zod schema for remote manifests
+        ├── content-url.ts        # which addresses a manifest or a pack is taken from
         ├── branding.ts           # the launcher's own names and addresses
         └── constants.ts          # endpoints, defaults, MC→Java mapping
 ```

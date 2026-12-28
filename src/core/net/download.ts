@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
-import { assertSecureContentUrl, isSecureContentUrl } from '../../shared/validators';
+import { assertSecureContentUrl, isSecureContentUrl } from '../../shared/content-url';
 import { expectedHash, type HashedEntry } from '../mods/integrity';
 import { serializeByKey } from '../util/serialize';
 import { flushToDisk, renameIntoPlace } from '../util/atomic-file';

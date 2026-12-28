@@ -36,7 +36,7 @@ import { pendingChanges } from './pack-diff';
 import { getMainWindow } from '../../main/window';
 import { verifyManifestSignature, assertManifestTrusted } from '../updater/manifest-verify';
 import { isFirstPartyManifestUrl } from '../../shared/branding';
-import { assertSecureContentUrl, isLoopbackUrl } from '../../shared/validators';
+import { assertSecureContentUrl, isLoopbackUrl } from '../../shared/content-url';
 import { resolveWithin } from '../util/safe-path';
 import type { SignedManifest } from '../updater/canonical';
 import {

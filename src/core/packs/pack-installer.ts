@@ -15,7 +15,7 @@ import { loaderLabel } from '../../shared/labels';
 import { readMrpack, applyOverrides, type MrpackContents, type MrpackFile } from './mrpack';
 import { needsAsking, reviewManifest, reviewMrpack, type ReviewFindings } from './pack-review';
 import { MODRINTH_CDN_FILE } from '../../shared/constants';
-import { assertSecureContentUrl } from '../../shared/validators';
+import { assertSecureContentUrl } from '../../shared/content-url';
 import {
   formatRamGb,
   isPlausiblePackRam,

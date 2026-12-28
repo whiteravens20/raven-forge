@@ -1,6 +1,6 @@
 // Copyright (C) 2026 White Ravens. AGPL-3.0-only with an additional term; see LICENSE and NOTICE.
 
-import { assertSecureContentUrl } from '../../shared/validators';
+import { assertSecureContentUrl } from '../../shared/content-url';
 
 /**
  * Reading JSON from somewhere that is not obliged to be reasonable.
