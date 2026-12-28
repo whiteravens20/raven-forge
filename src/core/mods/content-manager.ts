@@ -11,7 +11,8 @@ import { serializeByKey } from '../util/serialize';
 import { getVersion, getModVersions, getProjectTitle, primaryFile } from './modrinth-api';
 import { getProfile } from '../profiles/profile-manager';
 import { downloadToFile } from '../net/download';
-import { applyResourcePackOrder } from '../minecraft/options-file';
+import { applyResourcePackOrder, noteIncompatiblePacks } from '../minecraft/options-file';
+import { isForAnotherVersion, resourceFormatOf } from '../minecraft/pack-format';
 import { fileMatches, pinnedHashes, type HashedEntry } from './integrity';
 import { isSameModFile, readInstalledList } from './lock-file';
 import type { ContentKind, InstalledMod } from '../../shared/ipc-types';
@@ -85,11 +86,48 @@ export async function listContent(kind: ContentKind, profileId: string): Promise
  * OptiFine read their own config, not this file.
  */
 async function syncResourcePackSelection(profileId: string): Promise<void> {
-  const items = await readIndex('resourcepacks', profileId);
+  const fileNames = (await readIndex('resourcepacks', profileId)).map((p) => p.fileName);
   await applyResourcePackOrder(
     paths.profileGameDir(profileId),
-    items.map((p) => p.fileName),
+    fileNames,
+    await forAnotherVersion(profileId, fileNames),
   );
+}
+
+/**
+ * Name the packs made for another version, before the game starts.
+ *
+ * Which those are is only known once the game's own jar is there, and a pack can
+ * well be added to a profile that was never started. Nothing else is touched here.
+ */
+export async function noteIncompatibleResourcePacks(profileId: string): Promise<void> {
+  const fileNames = (await readIndex('resourcepacks', profileId)).map((p) => p.fileName);
+  if (fileNames.length === 0) return;
+  const found = await forAnotherVersion(profileId, fileNames);
+  if (found) await noteIncompatiblePacks(paths.profileGameDir(profileId), fileNames, found);
+}
+
+/** Those of these packs that the profile's version of the game would take off its list. */
+async function forAnotherVersion(
+  profileId: string,
+  fileNames: string[],
+): Promise<ReadonlySet<string> | undefined> {
+  try {
+    const version = (await getProfile(profileId))?.minecraftVersion;
+    if (!version) return undefined;
+    const jar = path.join(paths.cacheDir, 'versions', version, `${version}.jar`);
+    const format = await resourceFormatOf(jar);
+    if (!format) return undefined;
+    const found = new Set<string>();
+    for (const fileName of fileNames) {
+      const pack = path.join(paths.profileResourcePacksDir(profileId), fileName);
+      // One that cannot be read says nothing about the others.
+      if (await isForAnotherVersion(pack, format).catch(() => false)) found.add(fileName);
+    }
+    return found;
+  } catch {
+    return undefined; // the game's jar is not there yet: it is asked again at the launch
+  }
 }
 
 /**

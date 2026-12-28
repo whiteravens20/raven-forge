@@ -14,6 +14,7 @@ import { getAuthState, getMinecraftAccessToken } from '../auth/microsoft-auth';
 import { getProfile, recordPlaySession, updateProfile } from '../profiles/profile-manager';
 import { setGamePresence, clearGamePresence } from '../discord/rich-presence';
 import { loaderLabel } from '../../shared/labels';
+import { noteIncompatibleResourcePacks } from '../mods/content-manager';
 import { syncManifest } from '../mods/mod-sync';
 import { ensureJavaVersion, resolveChosenJava } from '../java/java-manager';
 import {
@@ -662,6 +663,12 @@ async function runLaunch(options: LaunchOptions, job: LaunchJob): Promise<void> 
   } catch (err) {
     // The game can still be started; it starts with what the file already says.
     log.warn(`Could not write the game options of ${profile.name}: ${String(err)}`);
+  }
+
+  try {
+    await noteIncompatibleResourcePacks(profile.id);
+  } catch (err) {
+    log.warn(`Could not name the resource packs for another version in ${profile.name}:`, err);
   }
 
   const javaBinary = await windowlessJava(java.path);

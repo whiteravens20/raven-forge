@@ -5,11 +5,15 @@ import path from 'node:path';
 import { writeFileAtomic } from '../util/atomic-file';
 
 /**
- * The three lines of `options.txt` this launcher writes.
+ * The four lines of `options.txt` this launcher writes.
  *
  * Installing a resource pack into `resourcepacks/` does not enable it — the
  * game only loads what `resourcePacks` names, which is why a synced pack used
  * to sit in the folder doing nothing until the player enabled it by hand.
+ *
+ * Of those it loads a pack made for another version only when
+ * `incompatibleResourcePacks` names it too, which is where the game writes down
+ * that the player was asked and said yes. See `pack-format.ts`.
  *
  * `fullscreen` is here rather than on the command line because the command line
  * only goes one way. `--fullscreen` turns it on and the game then saves that
@@ -21,6 +25,7 @@ import { writeFileAtomic } from '../util/atomic-file';
  * reads its language from.
  */
 const RESOURCE_PACKS_KEY = 'resourcePacks';
+const INCOMPATIBLE_PACKS_KEY = 'incompatibleResourcePacks';
 const FULLSCREEN_KEY = 'fullscreen';
 const LANGUAGE_KEY = 'lang';
 
@@ -90,26 +95,50 @@ export function buildResourcePacksValue(
   orderedFileNames: string[],
   handPlaced: ReadonlySet<string> = new Set(),
 ): string {
-  let foreign: string[] = [];
-  if (existing) {
-    try {
-      const parsed: unknown = JSON.parse(existing);
-      if (Array.isArray(parsed)) {
-        foreign = parsed
-          .filter((e): e is string => typeof e === 'string')
-          .filter((e) => !isFolderPack(e) || handPlaced.has(folderPackName(e)));
-      }
-    } catch {
-      // A line we cannot parse is a line we must not silently discard the
-      // meaning of — but we also cannot merge into it. Start from vanilla.
-      foreign = ['vanilla'];
-    }
-  } else {
-    foreign = ['vanilla'];
-  }
-
+  // A line we cannot parse is a line we must not silently discard the
+  // meaning of — but we also cannot merge into it. Start from vanilla.
+  const foreign = existing === null ? ['vanilla'] : foreignEntries(existing, handPlaced);
   const ours = [...orderedFileNames].reverse().map(packEntry);
-  return JSON.stringify([...foreign, ...ours]);
+  return JSON.stringify([...(foreign ?? ['vanilla']), ...ours]);
+}
+
+/** The entries of one of the two lists, or null when what stands there is not a list. */
+function entriesOf(value: string | null): string[] | null {
+  if (value === null) return [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.filter((e): e is string => typeof e === 'string') : [];
+  } catch {
+    return null;
+  }
+}
+
+/** What a list holds that is not the launcher's, or null when it is not one. */
+function foreignEntries(existing: string, handPlaced: ReadonlySet<string>): string[] | null {
+  const entries = entriesOf(existing);
+  return entries && entries.filter((e) => !isFolderPack(e) || handPlaced.has(folderPackName(e)));
+}
+
+/**
+ * Name those of the launcher's packs that are switched on and made for another
+ * version in `incompatibleResourcePacks`, and no other of its packs. What the game
+ * has written there about the rest stays.
+ */
+function withIncompatible(
+  body: string,
+  managed: ReadonlySet<string>,
+  forAnotherVersion: ReadonlySet<string>,
+): string {
+  const noted = entriesOf(readOption(body, INCOMPATIBLE_PACKS_KEY)) ?? [];
+  const selected = entriesOf(readOption(body, RESOURCE_PACKS_KEY)) ?? [];
+  const next = [
+    ...noted.filter((e) => !managed.has(folderPackName(e))),
+    ...selected.filter((e) => forAnotherVersion.has(folderPackName(e))),
+  ];
+  // Written only when it says something else: the line is the game's own, and a
+  // file without it says that there are none.
+  if (JSON.stringify(next) === JSON.stringify(noted)) return body;
+  return writeOption(body, INCOMPATIBLE_PACKS_KEY, JSON.stringify(next));
 }
 
 /**
@@ -184,22 +213,39 @@ async function editOptions(gameDir: string, edit: (body: string) => string): Pro
  * @param orderedFileNames every pack the launcher's list holds, highest
  *        priority first — whatever else is in `resourcepacks/` is the player's
  *        own, and its place in the line is left as the game wrote it
+ * @param forAnotherVersion those of them that the game would take off its list,
+ *        when that is known; when it is not, what the file says of it stays
  */
 export async function applyResourcePackOrder(
   gameDir: string,
   orderedFileNames: string[],
+  forAnotherVersion?: ReadonlySet<string>,
 ): Promise<void> {
   const managed = new Set(orderedFileNames);
   const inFolder = await fs.readdir(path.join(gameDir, 'resourcepacks')).catch(() => []);
   const handPlaced = new Set(inFolder.filter((name) => !managed.has(name)));
 
-  await editOptions(gameDir, (body) =>
-    writeOption(
+  await editOptions(gameDir, (body) => {
+    const next = writeOption(
       body,
       RESOURCE_PACKS_KEY,
       buildResourcePacksValue(readOption(body, RESOURCE_PACKS_KEY), orderedFileNames, handPlaced),
-    ),
-  );
+    );
+    return forAnotherVersion ? withIncompatible(next, managed, forAnotherVersion) : next;
+  });
+}
+
+/**
+ * The second half of {@link applyResourcePackOrder} by itself, for a launch: which
+ * packs are switched on, and in what order, is left as the last session had it. A
+ * pack the player has switched off in the game stays off.
+ */
+export async function noteIncompatiblePacks(
+  gameDir: string,
+  managed: readonly string[],
+  forAnotherVersion: ReadonlySet<string>,
+): Promise<void> {
+  await editOptions(gameDir, (body) => withIncompatible(body, new Set(managed), forAnotherVersion));
 }
 
 /**
