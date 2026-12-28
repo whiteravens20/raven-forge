@@ -307,15 +307,21 @@ export async function checkForPackUpdates(profileId: string): Promise<void> {
     const current = await readSyncState(profileId);
     if (current.lastSyncedAt !== previous.lastSyncedAt) return;
 
+    // "Synced" is for a profile that matches its pack, and this compared two lists.
+    // What stopped the last sync need not be on either: a resource pack, or a jar
+    // that is listed and not there. Only a sync that finishes takes its message
+    // back, so while there is one the profile stays failed, with the reason on the
+    // page.
+    const failed = current.errorMessage !== undefined;
     await writeSyncState(profileId, {
       ...current,
       pendingUpdates: pending,
-      status: pending > 0 ? 'updates-available' : 'synced',
+      status: pending > 0 ? 'updates-available' : failed ? 'error' : 'synced',
     });
     log.info(
       pending > 0
-        ? `${profile.name}: the pack moved — ${pending} mod(s) differ from the manifest`
-        : `${profile.name}: up to date with the pack`,
+        ? `${profile.name}: the pack moved — ${pending} entries differ from the manifest`
+        : `${profile.name}: ${failed ? 'the pack has not moved since the sync that failed' : 'up to date with the pack'}`,
     );
   } catch (err) {
     // A check the player never asked for must not turn a working profile red.
