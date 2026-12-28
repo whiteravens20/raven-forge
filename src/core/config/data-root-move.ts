@@ -371,7 +371,7 @@ async function survey(chosen: string): Promise<Survey> {
   });
 
   if (dataRootSource() === 'env') return refuse('envLocked');
-  if (isLaunchInProgress() || hasActiveJobs()) return refuse('gameRunning');
+  if (dataInUse()) return refuse('gameRunning');
   if (moving) return refuse('gameRunning');
 
   const program = installerFolder();
@@ -471,6 +471,11 @@ export function isMovingDataRoot(): boolean {
   return moving;
 }
 
+/** A game being played or got ready, or anything that is still coming down. */
+function dataInUse(): boolean {
+  return isLaunchInProgress() || hasActiveJobs();
+}
+
 /**
  * Carry the data across and point at it.
  *
@@ -484,6 +489,10 @@ export async function applyDataRoot(
   const surveyed = await survey(chosen);
   const { plan } = surveyed;
   if (plan.problem) throw new Error(`Cannot use ${plan.target}: ${plan.problem}`);
+  // Asked again, with nothing waited for between the answer and the move. Going
+  // through the disk takes as long as it takes, and a game started meanwhile
+  // would have written into folders that are about to be carried away.
+  if (dataInUse()) throw new Error(`Cannot use ${plan.target}: gameRunning`);
   if (moving) throw new Error('The data directory is already being moved');
 
   moving = true;
