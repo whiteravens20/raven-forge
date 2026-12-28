@@ -19,6 +19,7 @@ import { readLockFile, mutateLockFile, modFilePath, isSameModFile } from './lock
 import { resolveDependencies } from './compatibility';
 import { projectOf, withDistinctEntries } from './manifest-entries';
 import { acceptedLoaders } from '../../shared/constants';
+import { isProject } from '../../shared/mod-identity';
 import { downloadToFile } from '../net/download';
 import { assertSecureAnswer, readJsonCapped } from '../net/json';
 import { renameIntoPlace, writeJsonAtomic } from '../util/atomic-file';
@@ -458,6 +459,26 @@ async function fetchModEntry(
 // ── Manifest sync ──────────────────────────────────────────
 
 /**
+ * Whether `mod` is a copy the player put into the profile of what `entry` ships.
+ *
+ * A pack names its entries as it likes and says beside the name which project
+ * each is, while a mod from the search has the project for its name. Told apart
+ * by name alone, a pack that began to ship a mod the player already had put a
+ * second build of it into `mods/`, and with two of one mod in there the loader
+ * stops before the game has drawn anything.
+ */
+function isPlayersCopy(mod: InstalledMod, entry: ModEntry): boolean {
+  if (mod.fromManifest) return false;
+  const project = projectOf(entry);
+  return mod.id === entry.id || (project !== undefined && isProject(mod, project));
+}
+
+/** The record an entry of the manifest carries on: the pack's own, or the player's copy. */
+function recordOf(mods: InstalledMod[], entry: ModEntry): InstalledMod | undefined {
+  return mods.find((mod) => mod.id === entry.id) ?? mods.find((mod) => isPlayersCopy(mod, entry));
+}
+
+/**
  * Refuse a manifest from somewhere else that names a file on this computer.
  *
  * `source: "local"` has a mod copied in from a path instead of fetched. It is
@@ -752,7 +773,7 @@ async function runSync(profileId: string, supplied?: ModManifest): Promise<void>
       throwIfCancelled(signal, 'Sync');
       reportCheck();
 
-      const previous = existing.find((m) => m.id === entry.id);
+      const previous = recordOf(existing, entry);
       const resolved = await resolveModEntry(entry, manifest);
       // A mod the player switched off stays off, whether or not this sync has
       // to fetch a new build of it. Both the file looked for and the file
@@ -816,10 +837,14 @@ async function runSync(profileId: string, supplied?: ModManifest): Promise<void>
         installing: true,
       });
 
+    /** Whether something this manifest ships goes by that file name now. */
+    const shipped = (fileName: string) =>
+      plannedMods.some(({ resolved }) => isSameModFile(resolved.fileName, fileName));
+
     // A version bump changes the filename; this drops the file it replaced, at
     // whichever of the two names that file is under while the mod is `enabled`.
-    const dropReplaced = async ({ previous, resolved }: PlannedMod, enabled: boolean) => {
-      if (previous && !isSameModFile(previous.fileName, resolved.fileName)) {
+    const dropReplaced = async ({ previous }: PlannedMod, enabled: boolean) => {
+      if (previous && !shipped(previous.fileName)) {
         await fs.rm(modFilePath(modsDir, previous.fileName, enabled), { force: true });
       }
     };
@@ -912,7 +937,7 @@ async function runSync(profileId: string, supplied?: ModManifest): Promise<void>
         // which the plan's answer was written back over theirs. The mod came
         // out of the sync marked on with its file under the other name, so the
         // next sync called it missing and fetched it again beside that file.
-        const enabled = mods.find((m) => m.id === entry.id)?.enabled ?? planned.enabled;
+        const enabled = recordOf(mods, entry)?.enabled ?? planned.enabled;
         if (enabled !== planned.enabled) {
           // What this sync fetched is under the name the plan gave it, and what
           // it replaced was moved by the switch before the cleanup looked.
@@ -939,7 +964,18 @@ async function runSync(profileId: string, supplied?: ModManifest): Promise<void>
         });
       }
 
-      const userInstalled = mods.filter((m) => !m.fromManifest);
+      // What the player had of a mod the pack ships now makes way for the pack's
+      // build, which is the one the server was set up with. The file as well: one
+      // installed while the downloads ran is not what the plan replaced.
+      const takenOver = mods.filter((m) => entries.some((entry) => isPlayersCopy(m, entry)));
+      for (const mod of takenOver) {
+        if (!shipped(mod.fileName)) {
+          await fs.rm(modFilePath(modsDir, mod.fileName, mod.enabled), { force: true });
+        }
+        log.info(`${profile.name}: ${mod.name} comes with the pack now, in place of the player's`);
+      }
+
+      const userInstalled = mods.filter((m) => !m.fromManifest && !takenOver.includes(m));
       const stale = mods.filter((m) => m.fromManifest && !keptIds.has(m.id));
       for (const mod of stale) {
         // Unless something the pack still ships is now living in that file. A
