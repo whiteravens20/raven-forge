@@ -38,6 +38,14 @@ export class AuthAnswerError extends Error {
   }
 }
 
+/**
+ * What a handshake fails with when whoever answered could not prove to be the
+ * service: the page a hotel's network puts in front of every address, a filter
+ * that looks into what is encrypted, or a computer whose clock is years out.
+ */
+const SOMETHING_ELSE_ANSWERED =
+  /^(?:EPROTO$|ERR_SSL_|ERR_TLS_|CERT_|DEPTH_ZERO_|SELF_SIGNED_|UNABLE_TO_|INVALID_CA$|INVALID_PURPOSE$|HOSTNAME_MISMATCH$)/;
+
 /** Asked too often, taking too long, or failing on its own side. */
 function isServiceTrouble(status: number): boolean {
   return status === 408 || status === 429 || status >= 500;
@@ -45,13 +53,18 @@ function isServiceTrouble(status: number): boolean {
 
 /**
  * Whether signing in failed for a reason that is not the account's: nothing
- * answered, or what answered said it could not serve anyone just now.
+ * answered, what answered was something else, or what answered said it could not
+ * serve anyone just now.
  *
  * The second half was missing. Mojang's sign-in limits how often it may be
  * asked, and Xbox Live has its bad hours; either one was reported as a session
  * that had expired, to be put right by signing in again — which then failed in
  * the same way, while the offer that would have worked, playing offline, was
  * not made.
+ *
+ * A network that answers for the service is told apart here and not in
+ * {@link isNetworkFailure}, which others ask as well: for a download, a
+ * certificate that does not fit is something to say and not "no connection".
  */
 export function isAuthOutage(err: unknown): boolean {
   if (isNetworkFailure(err)) return true;
@@ -61,6 +74,7 @@ export function isAuthOutage(err: unknown): boolean {
   while (current && !seen.has(current)) {
     seen.add(current);
     if (current instanceof AuthAnswerError && isServiceTrouble(current.status)) return true;
+    if (SOMETHING_ELSE_ANSWERED.test(String((current as { code?: unknown }).code))) return true;
     current = (current as { cause?: unknown }).cause;
   }
   return false;
