@@ -500,6 +500,8 @@ deleted; any other field of the wrong kind is given the value that harms nothing
 — on, the player's own, from nowhere in particular. One that is not an entry is
 left out and named in the log by its place in the file, and so is a file that
 holds something other than a list (`readInstalledList` in `core/mods/lock-file.ts`).
+A file that is there and cannot be read is an error and never an empty list: the
+next change would be written over everything it holds.
 The record a sync leaves is held to its fields too, and a tag in it that could
 not be sent as a request header is not sent: the request would fail before it
 left, and a sync that cannot reach the pack runs against the copy it kept
