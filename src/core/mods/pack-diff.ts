@@ -1,6 +1,6 @@
 // Copyright (C) 2026 White Ravens. AGPL-3.0-only with an additional term; see LICENSE and NOTICE.
 
-import type { ModEntry } from '../../shared/manifest-schema';
+import type { ModEntry, ModManifest } from '../../shared/manifest-schema';
 import type { InstalledMod } from '../../shared/ipc-types';
 
 /**
@@ -40,4 +40,32 @@ export function pendingChanges(manifestMods: ModEntry[], installed: InstalledMod
   }
 
   return changes;
+}
+
+/** How many entries of `now` are not in `before` as they are, and how many of those are gone. */
+function changed<T>(now: T[], before: T[], keyOf: (entry: T) => string): number {
+  const had = new Map(before.map((entry) => [keyOf(entry), JSON.stringify(entry)]));
+  const has = new Set(now.map(keyOf));
+  return (
+    now.filter((entry) => had.get(keyOf(entry)) !== JSON.stringify(entry)).length +
+    before.filter((entry) => !has.has(keyOf(entry))).length
+  );
+}
+
+/**
+ * The same count for what a pack ships beside its mods: resource packs, shaders and
+ * config files.
+ *
+ * Asked of two manifests and not of the profile, because the profile does not say.
+ * A player's edit of a config file is theirs and nothing to be behind on, and the
+ * list of resource packs holds what Modrinth calls a build, which need not be what
+ * the manifest calls it. A pack that moved in nothing but these used to leave the
+ * badge on "In sync".
+ */
+export function changesBesideMods(manifest: ModManifest, lastSynced: ModManifest): number {
+  return (
+    changed(manifest.resourcePacks, lastSynced.resourcePacks, (entry) => entry.id) +
+    changed(manifest.shaders, lastSynced.shaders, (entry) => entry.id) +
+    changed(manifest.configFiles, lastSynced.configFiles, (entry) => entry.path)
+  );
 }

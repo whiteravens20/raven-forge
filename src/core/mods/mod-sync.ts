@@ -34,7 +34,7 @@ import {
   type HashedEntry,
 } from './integrity';
 import { configVersion, shouldApplyConfigOverride } from './config-overrides';
-import { pendingChanges } from './pack-diff';
+import { changesBesideMods, pendingChanges } from './pack-diff';
 import { getMainWindow } from '../../main/window';
 import { verifyManifestSignature, assertManifestTrusted } from '../updater/manifest-verify';
 import { isFirstPartyManifestUrl } from '../../shared/branding';
@@ -296,7 +296,12 @@ export async function checkForPackUpdates(profileId: string): Promise<void> {
       new AbortController().signal,
     );
 
-    const pending = pendingChanges(manifest.mods, await readLockFile(profileId));
+    // The copy is of the manifest the last finished sync brought the profile in
+    // line with, so what it says of everything but mods is what the profile has.
+    const lastSynced = (await readCachedManifest(profileId))?.manifest;
+    const pending =
+      pendingChanges(manifest.mods, await readLockFile(profileId)) +
+      (lastSynced ? changesBesideMods(manifest, lastSynced) : 0);
 
     // A sync that ran while this check was in flight knows better than it does.
     const current = await readSyncState(profileId);
