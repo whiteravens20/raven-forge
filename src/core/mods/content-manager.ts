@@ -348,8 +348,11 @@ function inTheOrderKept(items: InstalledMod[], fromManifest: InstalledMod[]): In
   const shipped = new Map(fromManifest.map((item) => [item.id, item]));
   const order = items.flatMap((item) => {
     const now = shipped.get(item.id);
-    if (now) return [now];
-    return item.fromManifest ? [] : [item];
+    if (!now) return item.fromManifest ? [] : [item];
+    // Once each. A list from before the files of one project were told apart has the
+    // id of the first on the line of every one of them.
+    shipped.delete(item.id);
+    return [now];
   });
   for (let i = fromManifest.length - 1; i >= 0; i--) {
     if (order.includes(fromManifest[i])) continue;
