@@ -1,7 +1,7 @@
 // Copyright (C) 2026 White Ravens. AGPL-3.0-only with an additional term; see LICENSE and NOTICE.
 
 import { ProxyAgent, setGlobalDispatcher, getGlobalDispatcher, type Dispatcher } from 'undici';
-import { createSocksDispatcher, isSocksProxy } from './socks-dispatcher';
+import { bareHost, createSocksDispatcher, isSocksProxy } from './socks-dispatcher';
 import { session } from 'electron';
 import { log } from '../../main/logger';
 import type { GlobalSettings } from '../../shared/ipc-types';
@@ -99,7 +99,7 @@ export function proxyCredentialsFor(
 ): { username: string; password: string } | undefined {
   if (!appliedUrl) return undefined;
   const proxy = new URL(appliedUrl);
-  if (!proxy.username || proxy.hostname !== host) return undefined;
+  if (!proxy.username || bareHost(proxy.hostname) !== bareHost(host)) return undefined;
   const proxyPort = Number(proxy.port) || (proxy.protocol === 'https:' ? 443 : 80);
   if (proxyPort !== port) return undefined;
   return {
