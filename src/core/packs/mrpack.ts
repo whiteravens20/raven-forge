@@ -7,7 +7,7 @@ import { constants as fsConstants } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { z } from 'zod';
 import { log } from '../../main/logger';
-import { isSymlink, resolveWithin } from '../util/safe-path';
+import { asWindowsReads, isSymlink, resolveWithin } from '../util/safe-path';
 import { eachEntry, openEntry } from '../util/zip-read';
 import type { ModLoaderType } from '../../shared/ipc-types';
 
@@ -114,7 +114,11 @@ export interface MrpackContents {
   modLoaderVersion?: string;
   /** Files this client needs, `unsupported` ones already dropped. */
   files: MrpackFile[];
-  /** What `overrides/` holds. The bytes stay in the archive until {@link applyOverrides}. */
+  /**
+   * What `overrides/` holds, but for what `files` names as well: that comes from
+   * the index or not at all. The bytes stay in the archive until
+   * {@link applyOverrides}.
+   */
   overrides: MrpackOverride[];
 }
 
@@ -276,8 +280,12 @@ export async function readMrpack(
     files.push({ ...entry, path: safe });
   }
 
+  // As Windows takes the names: there two that differ in case alone are one file.
+  const named = new Set(files.map((entry) => asWindowsReads(entry.path)));
+  const own = overrides.filter((override) => !named.has(asWindowsReads(override.path)));
+
   log.info(
-    `Read pack ${index.name} ${index.versionId}: ${files.length} files, ${overrides.length} overrides`,
+    `Read pack ${index.name} ${index.versionId}: ${files.length} files, ${own.length} overrides`,
   );
 
   return {
@@ -287,7 +295,7 @@ export async function readMrpack(
     minecraftVersion,
     ...readLoader(index.dependencies),
     files,
-    overrides,
+    overrides: own,
   };
 }
 

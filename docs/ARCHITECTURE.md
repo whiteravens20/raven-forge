@@ -85,6 +85,7 @@ raven-forge/
         ├── validators.ts         # Zod schemas for settings + profiles
         ├── memory.ts             # what of the machine's RAM a profile may take
         ├── manifest-schema.ts    # Zod schema for remote manifests
+        ├── content-url.ts        # which addresses a manifest or a pack is taken from
         ├── branding.ts           # the launcher's own names and addresses
         └── constants.ts          # endpoints, defaults, MC→Java mapping
 ```
@@ -463,7 +464,9 @@ let it (`canRunPrograms`, a file written there and asked for `X_OK`). On the sam
 volumes they are copied, the copy is counted and sized against the original, and
 only then is the pointer switched and the original removed. A marker file in
 both places names the other, so a move cut off by a crash or a power cut is
-finished or undone at the next start (`recoverInterruptedMove`). Whatever could
+finished or undone at the next start (`recoverInterruptedMove`), and only by the
+launcher that holds the single-instance lock: a second one started meanwhile
+leaves a move that is under way alone. Whatever could
 not be removed from the old place is reported by name rather than left behind
 unsaid. `core/config/storage-map.ts` measures every one of these places for the
 Settings and Privacy pages.
@@ -499,6 +502,8 @@ deleted; any other field of the wrong kind is given the value that harms nothing
 — on, the player's own, from nowhere in particular. One that is not an entry is
 left out and named in the log by its place in the file, and so is a file that
 holds something other than a list (`readInstalledList` in `core/mods/lock-file.ts`).
+A file that is there and cannot be read is an error and never an empty list: the
+next change would be written over everything it holds.
 The record a sync leaves is held to its fields too, and a tag in it that could
 not be sent as a request header is not sent: the request would fail before it
 left, and a sync that cannot reach the pack runs against the copy it kept

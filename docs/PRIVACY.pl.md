@@ -2,7 +2,7 @@
 
 [English](PRIVACY.md) · **Polski**
 
-**Ostatnia aktualizacja: 2026-10-06**
+**Ostatnia aktualizacja: 2026-12-28**
 
 Ten dokument opisuje każdą daną, którą Raven Forge przechowuje, każdy serwer, z
 którym się łączy, i to, co tam wysyła. Powstał na podstawie kodu źródłowego, a
@@ -192,6 +192,7 @@ Wszystko to respektuje proxy ustawione w **Ustawienia → Sieć i pobieranie**.
 | `login.microsoftonline.com`                        | Strona logowania Microsoftu otwiera się w osobnym oknie. **Dane wpisujesz na stronie Microsoftu; launcher nie może ich odczytać.** Dostaje tylko kod autoryzacyjny, który wymienia na tokeny z użyciem PKCE. |
 | `user.auth.xboxlive.com`, `xsts.auth.xboxlive.com` | Token dostępu Microsoftu, w zamian za token Xbox Live.                                                                                                                                                       |
 | `api.minecraftservices.com`                        | Token Xbox, w zamian za sesję Minecrafta. Zwraca Twoje UUID, nazwę gracza i adres skórki.                                                                                                                    |
+| `textures.minecraft.net`                           | Nic poza samym żądaniem, o obrazek Twojej skórki na stronie Konta. Adres jest tym, który podało api.minecraftservices.com.                                                                                   |
 
 Launcher prosi dokładnie o dwa zakresy OAuth: `XboxLive.signin` i
 `offline_access`. Nie może odczytać Twojej poczty, kontaktów ani niczego innego
@@ -201,11 +202,11 @@ na Twoim koncie Microsoft.
 
 ### Żeby zainstalować i uruchomić grę
 
-| Host                                                                                                                   | Kiedy                                   | Co jest wysyłane                         |
-| ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------- | ---------------------------------------- |
-| `piston-meta.mojang.com`, `resources.download.minecraft.net`, serwery bibliotek Mojanga                                | Instalacja lub uruchomienie wersji      | Nic poza samym żądaniem.                 |
-| `api.adoptium.net`                                                                                                     | Instalacja zarządzanego środowiska Javy | Wersja Javy, Twój system i architektura. |
-| `meta.fabricmc.net`, `meta.quiltmc.org`, `maven.minecraftforge.net`, `files.minecraftforge.net`, `maven.neoforged.net` | Instalacja loadera                      | Nic poza samym żądaniem.                 |
+| Host                                                                                                                                                              | Kiedy                                   | Co jest wysyłane                         |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- | ---------------------------------------- |
+| `piston-meta.mojang.com`, `piston-data.mojang.com`, `libraries.minecraft.net`, `resources.download.minecraft.net`                                                 | Instalacja lub uruchomienie wersji      | Nic poza samym żądaniem.                 |
+| `api.adoptium.net`, który kieruje do `github.com` i `release-assets.githubusercontent.com`                                                                        | Instalacja zarządzanego środowiska Javy | Wersja Javy, Twój system i architektura. |
+| `meta.fabricmc.net`, `maven.fabricmc.net`, `meta.quiltmc.org`, `maven.quiltmc.org`, `maven.minecraftforge.net`, `files.minecraftforge.net`, `maven.neoforged.net` | Instalacja loadera                      | Nic poza samym żądaniem.                 |
 
 ### Żeby znaleźć i zainstalować zawartość
 

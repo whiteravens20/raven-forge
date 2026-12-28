@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { log } from '../../main/logger';
 import { paths } from '../config/paths';
+import { renameIntoPlace } from '../util/atomic-file';
 import { getProfile, updateProfile } from './profile-manager';
 import type { Profile } from '../../shared/ipc-types';
 
@@ -79,12 +80,20 @@ export async function setProfileIcon(profileId: string, sourcePath: string): Pro
 
   await fs.mkdir(paths.profileDir(profileId), { recursive: true });
 
+  // Beside its name and renamed onto it, so that a copy which fails — the picture
+  // on a stick that was pulled out, a full disk — leaves the one that was there.
+  const dest = iconPathFor(profileId, ext);
+  const part = `${dest}.part`;
+  try {
+    await fs.copyFile(sourcePath, part);
+    await renameIntoPlace(part, dest);
+  } catch (err) {
+    await fs.rm(part, { force: true });
+    throw err;
+  }
   // A previous icon with a different extension would otherwise linger and win
   // nothing but disk space.
-  await clearIconFiles(profileId);
-
-  const dest = iconPathFor(profileId, ext);
-  await fs.copyFile(sourcePath, dest);
+  await clearIconFiles(profileId, ext);
 
   log.info(`Set icon for profile ${profileId}: ${path.basename(sourcePath)}`);
   return updateProfile(profileId, { iconPath: path.basename(dest) });
@@ -96,9 +105,12 @@ export async function clearProfileIcon(profileId: string): Promise<Profile> {
   return updateProfile(profileId, { iconPath: undefined });
 }
 
-async function clearIconFiles(profileId: string): Promise<void> {
+/** Every icon file the profile has, but for the one with the extension `keep`. */
+async function clearIconFiles(profileId: string, keep?: string): Promise<void> {
   await Promise.all(
-    Object.keys(ALLOWED_TYPES).map((ext) => fs.rm(iconPathFor(profileId, ext), { force: true })),
+    Object.keys(ALLOWED_TYPES)
+      .filter((ext) => ext !== keep)
+      .map((ext) => fs.rm(iconPathFor(profileId, ext), { force: true })),
   );
 }
 

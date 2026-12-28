@@ -4,7 +4,12 @@ import { log } from '../../main/logger';
 import { acceptedLoaders } from '../../shared/constants';
 import { isProject } from '../../shared/mod-identity';
 import { getModVersions, getProjectTitle, type ModrinthVersion } from './modrinth-api';
-import { getInstalledMods, installModrinthVersion, installRequiredDependencies } from './mod-sync';
+import {
+  getInstalledMods,
+  installModrinthVersion,
+  installRequiredDependencies,
+  switchOnWhatFits,
+} from './mod-sync';
 import { requiredDependencies } from './compatibility';
 import type {
   ModLoaderType,
@@ -59,6 +64,9 @@ export function shaderLoaderCandidates(modLoader: ModLoaderType): ShaderLoaderPr
  * Iris gained NeoForge support partway through 1.21 and Oculus stopped at
  * 1.20.1, so any boundary hardcoded in this file would be wrong the moment
  * either project moves. An option that reaches the picker can be installed.
+ *
+ * One that is there and switched off draws no shaders, so it is offered like one
+ * that is not there. Choosing it switches it on.
  */
 export async function getShaderLoaderState(
   profileId: string,
@@ -69,7 +77,7 @@ export async function getShaderLoaderState(
   if (candidates.length === 0) return { status: 'unsupported' };
 
   const installed = await getInstalledMods(profileId);
-  const present = candidates.find((c) => installed.some((m) => isProject(m, c.id)));
+  const present = candidates.find((c) => installed.some((m) => m.enabled && isProject(m, c.id)));
   if (present) return { status: 'already-installed' };
 
   const options: ShaderLoaderOption[] = [];
@@ -98,7 +106,10 @@ export async function getShaderLoaderState(
   return { status: 'choose', options };
 }
 
-/** Install one chosen shader loader, and whatever it cannot run without. */
+/**
+ * Install one chosen shader loader, and whatever it cannot run without — that
+ * first, for the reason `installModFromSearch` gives.
+ */
 export async function installShaderLoader(
   profileId: string,
   projectId: string,
@@ -114,8 +125,16 @@ export async function installShaderLoader(
   if (!newest) return { status: 'no-build', mcVersion, modLoader };
 
   log.info(`Installing shader loader ${candidate.name} for profile ${profileId}`);
-  await installModrinthVersion(profileId, candidate.id, candidate.name, newest);
   const dependencies = await installRequiredDependencies(profileId, newest);
+  const off = (await getInstalledMods(profileId)).find(
+    (mod) => !mod.enabled && isProject(mod, candidate.id),
+  );
+  if (off) {
+    const fits = { projectId: candidate.id, name: candidate.name, version: newest };
+    await switchOnWhatFits(profileId, off, fits, { minecraftVersion: mcVersion, modLoader });
+  } else {
+    await installModrinthVersion(profileId, candidate.id, candidate.name, newest);
+  }
 
   return { status: 'installed', name: candidate.name, dependencies };
 }

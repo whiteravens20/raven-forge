@@ -37,15 +37,28 @@ function sayOnce(file: string, what: string): void {
  * with `find is not a function`. An entry that is not one is left out, and the
  * log says which by its place in the file.
  *
+ * A file that is there and cannot be read is none of these, and is thrown.
+ * Windows refuses to read one while a backup or an antivirus has it open. Taken
+ * for empty, the list was written over by the next change with the one entry
+ * that change was about, and the mods stayed in the folder on no list at all.
+ *
  * Left out and not kept, unlike an entry of the profile list. A profile that
  * cannot be read may be the only record of the worlds in its folder; an entry
  * here records a file that is still in its folder, and that a sync, or adding
  * the file again, puts back on the list.
  */
 export async function readInstalledList(file: string): Promise<InstalledMod[]> {
+  let raw: string;
+  try {
+    raw = await fs.readFile(file, 'utf-8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    return [];
+  }
+
   let parsed: unknown;
   try {
-    parsed = JSON.parse(await fs.readFile(file, 'utf-8'));
+    parsed = JSON.parse(raw);
   } catch {
     return [];
   }

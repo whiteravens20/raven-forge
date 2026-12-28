@@ -107,6 +107,10 @@ api.on('auth:state-changed', (state) => {
   useAuthStore.setState({
     accounts: state.accounts,
     activeAccountId: state.activeAccountId,
+    // As much a part of what changed as the names are: it is a renewal that puts
+    // a token into the plain file when the keychain refuses it, or takes it out.
+    credentialsInPlaintext: state.credentialsInPlaintext,
+    credentialsFile: state.credentialsFile,
     loaded: true,
   });
 });

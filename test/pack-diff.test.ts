@@ -1,8 +1,8 @@
 // Copyright (C) 2026 White Ravens. AGPL-3.0-only with an additional term; see LICENSE and NOTICE.
 
 import { describe, it, expect } from 'vitest';
-import { pendingChanges } from '../src/core/mods/pack-diff';
-import type { ModEntry } from '../src/shared/manifest-schema';
+import { changesBesideMods, pendingChanges } from '../src/core/mods/pack-diff';
+import type { ModEntry, ModManifest } from '../src/shared/manifest-schema';
 import type { InstalledMod } from '../src/shared/ipc-types';
 
 /**
@@ -86,5 +86,37 @@ describe('pendingChanges', () => {
 
   it('counts an empty profile as needing the whole pack', () => {
     expect(pendingChanges([entry('a', '1'), entry('b', '1')], [])).toBe(2);
+  });
+});
+
+describe('changesBesideMods', () => {
+  const pack = (over: Partial<ModManifest> = {}): ModManifest => ({
+    manifestVersion: 2,
+    serverName: 'A Server',
+    minecraftVersion: '1.21.4',
+    modLoader: 'fabric',
+    mods: [],
+    resourcePacks: [{ id: 'look', name: 'Look', source: 'url', url: 'https://example.test/1.zip' }],
+    shaders: [{ id: 'light', name: 'Light', source: 'url', url: 'https://example.test/2.zip' }],
+    configFiles: [
+      { path: 'options.txt', url: 'https://example.test/options.txt', sha256: 'a'.repeat(64) },
+    ],
+    ...over,
+  });
+
+  it('counts nothing in the pack the profile was last brought in line with', () => {
+    expect(changesBesideMods(pack(), pack())).toBe(0);
+    // Mods are counted elsewhere, against what the profile really has.
+    expect(changesBesideMods(pack({ mods: [entry('sodium', '1.0')] }), pack())).toBe(0);
+  });
+
+  it('counts what is new, what is another file now, and what is gone', () => {
+    const [look] = pack().resourcePacks;
+    const now = pack({
+      resourcePacks: [look, { ...look, id: 'second' }],
+      shaders: [],
+      configFiles: [{ ...pack().configFiles[0], sha256: 'b'.repeat(64) }],
+    });
+    expect(changesBesideMods(now, pack())).toBe(3);
   });
 });

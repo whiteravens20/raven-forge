@@ -34,7 +34,6 @@ vi.mock('../src/core/net/download', () => ({
 
 /** What the pack carries as files inside itself, set by a test that cares. */
 let overrides: Array<{ path: string; entry: string; size: number }> = [];
-let indexed: Array<{ path: string; hashes: { sha512: string }; downloads: string[] }> = [];
 const readMrpack = vi.fn(async (_file: string) => ({
   name: 'Fabulously Optimized',
   version: '6.4.0',
@@ -42,7 +41,7 @@ const readMrpack = vi.fn(async (_file: string) => ({
   minecraftVersion: '1.21.1',
   modLoader: 'fabric' as const,
   modLoaderVersion: '0.16.14',
-  files: indexed,
+  files: [],
   overrides,
 }));
 const applyOverrides = vi.fn(async (_gameDir: string, _packFile: string, _overrides: unknown) => 0);
@@ -92,7 +91,6 @@ beforeEach(async () => {
   installer = await import('../src/core/packs/pack-installer');
   getModVersions.mockResolvedValue([packVersion]);
   overrides = [];
-  indexed = [];
 });
 
 afterEach(async () => {
@@ -227,20 +225,5 @@ describe('a mod the pack carries as a file', () => {
         fromManifest: false,
       }),
     ]);
-  });
-
-  it('is left to the index when the index names the same file', async () => {
-    overrides = [override('mods/sodium.jar')];
-    indexed = [
-      {
-        path: 'mods/sodium.jar',
-        hashes: { sha512: 'b'.repeat(128) },
-        downloads: ['https://cdn.modrinth.com/data/AANobbMI/versions/v1/sodium.jar'],
-      },
-    ];
-
-    await installer.installModrinthPack(pack);
-
-    await expect(lock()).rejects.toThrow();
   });
 });

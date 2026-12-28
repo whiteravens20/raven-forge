@@ -2,6 +2,7 @@
 
 import { useState, useCallback, useEffect } from 'react';
 import { Search, Download, Package, RefreshCw, ArrowUpCircle, FilePlus } from 'lucide-react';
+import { useBusyIds } from '@hooks/use-busy-ids';
 import { usePagedSearch } from '@hooks/use-paged-search';
 import { InstalledEntryInfo, SearchPager, SearchResultRow } from '@components/SearchResults';
 import { projectKey, useProjectDetails } from '@hooks/use-project-details';
@@ -52,24 +53,7 @@ export function ModsPage() {
   const [error, setError] = useState<string | null>(null);
   const [facets, setFacets] = useState<FacetGroups>(NO_FACETS);
   const [filters, setFilters] = useState<SearchFilterState>(EMPTY_FILTERS);
-  /**
-   * The mods something is being done to right now, by id: installed, updated,
-   * switched or removed.
-   *
-   * One set for all four. They were a single slot for installs and a second for
-   * updates, so pressing Install on another mod took the spinner off the first
-   * and left its button live — and a mod could be installed or updated twice at
-   * once, each run deleting the file the other had just written.
-   */
-  const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
-  const working = async (ids: string[], work: () => Promise<void>) => {
-    setBusy((now) => new Set([...now, ...ids]));
-    try {
-      await work();
-    } finally {
-      setBusy((now) => new Set([...now].filter((id) => !ids.includes(id))));
-    }
-  };
+  const { busy, working } = useBusyIds();
   // The game has the mods folder open, and a launch being prepared is writing
   // into it. Nothing here changes it underneath either.
   const gameBusy = useGameStore((s) =>

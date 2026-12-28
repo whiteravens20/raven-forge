@@ -144,6 +144,18 @@ describe('readMrpack', () => {
     ]);
   });
 
+  it('leaves what the index names to the index, whatever its case', async () => {
+    const result = await readMrpack(
+      await pack('named-twice', index({ files: [file({ path: 'mods/sodium.jar' })] }), {
+        'overrides/mods/sodium.jar': 'one',
+        'client-overrides/mods/Sodium.jar': 'two',
+        'overrides/mods/private-build.jar': 'three',
+      }),
+    );
+    expect(result.files.map((one) => one.path)).toEqual(['mods/sodium.jar']);
+    expect(result.overrides.map((one) => one.path)).toEqual(['mods/private-build.jar']);
+  });
+
   it('rejects a zip that is not a Modrinth pack', async () => {
     await expect(readMrpack(await pack('empty', null, { 'readme.txt': 'hi' }))).rejects.toThrow(
       /modrinth.index.json is missing/,
@@ -324,6 +336,36 @@ describe('mrpackToManifest', () => {
     const manifest = mrpackToManifest(await readMrpack(await pack('ids', contents)));
 
     expect(manifest.mods[0].id).toBe('c'.repeat(32));
+  });
+
+  it('gives each of two files of one project an id of its own', async () => {
+    const of = (name: string, sha512: string) =>
+      file({
+        path: name,
+        hashes: { sha512 },
+        downloads: [`https://cdn.modrinth.com/data/QAGBst4M/versions/v1/${path.basename(name)}`],
+      });
+    const manifest = mrpackToManifest(
+      await readMrpack(
+        await pack(
+          'one-project-twice',
+          index({
+            files: [
+              of('mods/puzzles-api.jar', 'c'.repeat(128)),
+              of('mods/puzzles-lib.jar', 'd'.repeat(128)),
+              of('resourcepacks/puzzles.zip', 'e'.repeat(128)),
+            ],
+          }),
+        ),
+      ),
+    );
+
+    expect(manifest.mods.map(({ id, projectId }) => ({ id, projectId }))).toEqual([
+      { id: 'QAGBst4M', projectId: undefined },
+      { id: `QAGBst4M-${'d'.repeat(12)}`, projectId: 'QAGBst4M' },
+    ]);
+    // A list of its own, in which nothing else has the id.
+    expect(manifest.resourcePacks.map((one) => one.id)).toEqual(['QAGBst4M']);
   });
 
   it('keeps an optional mod, because the pack still ships it', async () => {

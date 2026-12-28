@@ -5,12 +5,14 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { log } from '../../main/logger';
 import { paths } from '../config/paths';
-import { writeJsonAtomic } from '../util/atomic-file';
+import { renameIntoPlace, writeJsonAtomic } from '../util/atomic-file';
+import { throwIfCancelled } from '../util/cancellation';
 import { serializeByKey } from '../util/serialize';
 import { getVersion, getModVersions, getProjectTitle, primaryFile } from './modrinth-api';
 import { getProfile } from '../profiles/profile-manager';
 import { downloadToFile } from '../net/download';
-import { applyResourcePackOrder } from '../minecraft/options-file';
+import { applyResourcePackOrder, noteIncompatiblePacks } from '../minecraft/options-file';
+import { isForAnotherVersion, resourceFormatOf } from '../minecraft/pack-format';
 import { fileMatches, pinnedHashes, type HashedEntry } from './integrity';
 import { isSameModFile, readInstalledList } from './lock-file';
 import type { ContentKind, InstalledMod } from '../../shared/ipc-types';
@@ -84,11 +86,63 @@ export async function listContent(kind: ContentKind, profileId: string): Promise
  * OptiFine read their own config, not this file.
  */
 async function syncResourcePackSelection(profileId: string): Promise<void> {
-  const items = await readIndex('resourcepacks', profileId);
+  const fileNames = (await readIndex('resourcepacks', profileId)).map((p) => p.fileName);
   await applyResourcePackOrder(
     paths.profileGameDir(profileId),
-    items.map((p) => p.fileName),
+    fileNames,
+    await forAnotherVersion(profileId, fileNames),
   );
+}
+
+/**
+ * Name the packs made for another version, before the game starts.
+ *
+ * Which those are is only known once the game's own jar is there, and a pack can
+ * well be added to a profile that was never started.
+ *
+ * What is switched on is the last session's, with one exception. At the first launch
+ * that names them, such a pack is off because the game took it off: it does that to one
+ * nobody has named, and the launcher did not name any for a long time. It goes back on,
+ * once. Off after that, it is off because the player wants it so.
+ */
+export async function noteIncompatibleResourcePacks(profileId: string): Promise<void> {
+  const packs = await readIndex('resourcepacks', profileId);
+  if (packs.length === 0) return;
+  const fileNames = packs.map((p) => p.fileName);
+  const found = await forAnotherVersion(profileId, fileNames);
+  if (!found) return;
+
+  const first = packs.filter((p) => !p.launched);
+  const takenOff = new Set(first.map((p) => p.fileName).filter((name) => found.has(name)));
+  await noteIncompatiblePacks(paths.profileGameDir(profileId), fileNames, found, takenOff);
+  if (first.length === 0) return;
+  const ids = new Set(first.map((p) => p.id));
+  await mutateIndex('resourcepacks', profileId, (items) => {
+    for (const item of items) if (ids.has(item.id)) item.launched = true;
+  });
+}
+
+/** Those of these packs that the profile's version of the game would take off its list. */
+async function forAnotherVersion(
+  profileId: string,
+  fileNames: string[],
+): Promise<ReadonlySet<string> | undefined> {
+  try {
+    const version = (await getProfile(profileId))?.minecraftVersion;
+    if (!version) return undefined;
+    const jar = path.join(paths.cacheDir, 'versions', version, `${version}.jar`);
+    const format = await resourceFormatOf(jar);
+    if (!format) return undefined;
+    const found = new Set<string>();
+    for (const fileName of fileNames) {
+      const pack = path.join(paths.profileResourcePacksDir(profileId), fileName);
+      // One that cannot be read says nothing about the others.
+      if (await isForAnotherVersion(pack, format).catch(() => false)) found.add(fileName);
+    }
+    return found;
+  } catch {
+    return undefined; // the game's jar is not there yet: it is asked again at the launch
+  }
 }
 
 /**
@@ -152,7 +206,7 @@ export async function installContent(
       // The build this one replaces, unless it goes by the same file name — in
       // which case that name is the file that has just arrived, and deleting
       // "the old one" used to delete it.
-      if (items[idx].fileName !== installed.fileName) {
+      if (!isSameModFile(items[idx].fileName, installed.fileName)) {
         await fs.rm(path.join(dir, items[idx].fileName), { force: true });
       }
       items[idx] = installed;
@@ -264,7 +318,7 @@ export async function addContentFromFile(
       const part = `${dest}.part`;
       try {
         await fs.copyFile(filePath, part);
-        await fs.rename(part, dest);
+        await renameIntoPlace(part, dest);
       } catch (err) {
         await fs.rm(part, { force: true });
         throw err;
@@ -293,27 +347,64 @@ export async function addContentFromFile(
 }
 
 /**
+ * The list as it is after a sync: what the manifest ships now, in the order the
+ * list had.
+ *
+ * That order is the player's. The top of it wins, there are arrows to move an
+ * entry with, and a sync comes before every launch of a profile that follows a
+ * pack: written anew each time, the pack's entries first, the list forgot the
+ * player's order whenever they pressed Play.
+ *
+ * An entry that was not on the list goes where its author has it, right above the
+ * one that follows it in the manifest or below the one before it. With neither of
+ * them there it goes on top, as everything does when a pack arrives.
+ */
+function inTheOrderKept(items: InstalledMod[], fromManifest: InstalledMod[]): InstalledMod[] {
+  const shipped = new Map(fromManifest.map((item) => [item.id, item]));
+  const order = items.flatMap((item) => {
+    const now = shipped.get(item.id);
+    if (!now) return item.fromManifest ? [] : [item];
+    // Once each. A list from before the files of one project were told apart has the
+    // id of the first on the line of every one of them.
+    shipped.delete(item.id);
+    return [now];
+  });
+  for (let i = fromManifest.length - 1; i >= 0; i--) {
+    if (order.includes(fromManifest[i])) continue;
+    const below = order.indexOf(fromManifest[i + 1]);
+    const above = order.indexOf(fromManifest[i - 1]);
+    order.splice(below >= 0 ? below : above + 1, 0, fromManifest[i]);
+  }
+  return order;
+}
+
+/**
  * Reconcile a profile's shaders / resource packs against a server manifest.
  *
  * Entries already present with a matching hash are left alone. Items
  * previously installed *from a manifest* that the manifest no longer lists are
  * removed; anything the user installed themselves is never touched.
+ *
+ * `signal` is the job of the sync this is part of. A resource pack can take
+ * minutes to come down, and a cancel is not to wait for that.
  */
 export async function syncContentFromManifest(
   kind: ContentKind,
   profileId: string,
   entries: Array<ResourcePackEntry | ShaderEntry>,
   mcVersion: string,
+  signal?: AbortSignal,
 ): Promise<number> {
   const dir = targetDir(kind, profileId);
   await fs.mkdir(dir, { recursive: true });
 
   const existing = await readIndex(kind, profileId);
   const fromManifest: InstalledMod[] = [];
-  /** Files of entries that now go by another file name — the builds they replaced. */
+  /** The files its entries had before this sync, under whatever name. */
   const replaced: string[] = [];
 
   for (const entry of entries) {
+    throwIfCancelled(signal, 'Sync');
     const previous = existing.find((item) => item.id === entry.id);
 
     let downloadUrl: string;
@@ -356,7 +447,7 @@ export async function syncContentFromManifest(
     }
 
     const dest = path.join(dir, fileName);
-    if (previous && previous.fileName !== fileName) replaced.push(previous.fileName);
+    if (previous) replaced.push(previous.fileName);
 
     // One answer to "what should this file hash to", for looking at the copy
     // on disk and for checking what arrives. The two used to disagree: the copy
@@ -379,6 +470,7 @@ export async function syncContentFromManifest(
 
     log.info(`Syncing ${kind.slice(0, -1)}: ${entry.name}`);
     await downloadToFile(downloadUrl, dest, {
+      signal,
       secure: true,
       verify: { hashes, label: entry.name },
     });
@@ -399,15 +491,17 @@ export async function syncContentFromManifest(
   // with it. The mods path has always done this; here the old zip stayed in the
   // folder beside the new one, listed nowhere, until somebody found it. Only
   // once everything has arrived, and never a file another entry now goes by.
-  const inUse = new Set(fromManifest.map((item) => item.fileName));
-  for (const fileName of replaced) {
-    if (!inUse.has(fileName)) await fs.rm(path.join(dir, fileName), { force: true });
-  }
+  const dropUnused = async (fileName: string) => {
+    if (fromManifest.some((item) => isSameModFile(item.fileName, fileName))) return;
+    await fs.rm(path.join(dir, fileName), { force: true });
+  };
+  for (const fileName of replaced) await dropUnused(fileName);
 
-  // Drop manifest-managed items the manifest dropped.
+  // Drop manifest-managed items the manifest dropped. The entry, that is: a pack
+  // that gives one a new id and keeps its file has just had that file fetched.
   const keptIds = new Set(fromManifest.map((item) => item.id));
   for (const stale of existing.filter((i) => i.fromManifest && !keptIds.has(i.id))) {
-    await fs.rm(path.join(dir, stale.fileName), { force: true });
+    await dropUnused(stale.fileName);
     log.info(`Removed orphaned ${kind.slice(0, -1)} ${stale.name} from profile ${profileId}`);
   }
 
@@ -416,8 +510,7 @@ export async function syncContentFromManifest(
   // function's to replace, and a pack installed by hand in the meantime belongs
   // to the other half.
   await mutateIndex(kind, profileId, (items) => {
-    const stillUserInstalled = items.filter((item) => !item.fromManifest);
-    items.splice(0, items.length, ...fromManifest, ...stillUserInstalled);
+    items.splice(0, items.length, ...inTheOrderKept(items, fromManifest));
   });
   if (kind === 'resourcepacks') await syncResourcePackSelection(profileId);
   return fromManifest.length;

@@ -17,10 +17,12 @@ import { getAllProfiles, getProfile, updateProfile } from '../profiles/profile-m
 import { getModVersions, getVersion, primaryFile, type ModrinthVersion } from './modrinth-api';
 import { readLockFile, mutateLockFile, modFilePath, isSameModFile } from './lock-file';
 import { resolveDependencies } from './compatibility';
+import { projectOf, withDistinctEntries } from './manifest-entries';
 import { acceptedLoaders } from '../../shared/constants';
+import { isProject } from '../../shared/mod-identity';
 import { downloadToFile } from '../net/download';
 import { assertSecureAnswer, readJsonCapped } from '../net/json';
-import { writeJsonAtomic } from '../util/atomic-file';
+import { renameIntoPlace, writeJsonAtomic } from '../util/atomic-file';
 import { forEachConcurrently } from '../util/concurrency';
 import { emitProgress, withProgress } from '../util/progress';
 import { syncContentFromManifest } from './content-manager';
@@ -32,11 +34,11 @@ import {
   type HashedEntry,
 } from './integrity';
 import { configVersion, shouldApplyConfigOverride } from './config-overrides';
-import { pendingChanges } from './pack-diff';
+import { changesBesideMods, pendingChanges } from './pack-diff';
 import { getMainWindow } from '../../main/window';
 import { verifyManifestSignature, assertManifestTrusted } from '../updater/manifest-verify';
 import { isFirstPartyManifestUrl } from '../../shared/branding';
-import { assertSecureContentUrl, isLoopbackUrl } from '../../shared/validators';
+import { assertSecureContentUrl, isLoopbackUrl } from '../../shared/content-url';
 import { resolveWithin } from '../util/safe-path';
 import type { SignedManifest } from '../updater/canonical';
 import {
@@ -50,6 +52,7 @@ import type {
   InstalledMod,
   ManifestVerification,
   ModInstallResult,
+  ModLoaderType,
   ProfileSyncStatus,
   ModSearchResult,
   ProgressMessage,
@@ -188,7 +191,7 @@ async function readCachedManifest(profileId: string): Promise<LoadedManifest | n
     const text = await fs.readFile(paths.profileManifestCacheFile(profileId), 'utf-8');
     const raw: unknown = JSON.parse(text);
     const parsed = modManifestSchema.safeParse(raw);
-    return parsed.success ? { raw, manifest: parsed.data } : null;
+    return parsed.success ? { raw, manifest: withDistinctEntries(parsed.data) } : null;
   } catch {
     return null;
   }
@@ -294,21 +297,32 @@ export async function checkForPackUpdates(profileId: string): Promise<void> {
       new AbortController().signal,
     );
 
-    const pending = pendingChanges(manifest.mods, await readLockFile(profileId));
+    // The copy is of the manifest the last finished sync brought the profile in
+    // line with, so what it says of everything but mods is what the profile has.
+    const lastSynced = (await readCachedManifest(profileId))?.manifest;
+    const pending =
+      pendingChanges(manifest.mods, await readLockFile(profileId)) +
+      (lastSynced ? changesBesideMods(manifest, lastSynced) : 0);
 
     // A sync that ran while this check was in flight knows better than it does.
     const current = await readSyncState(profileId);
     if (current.lastSyncedAt !== previous.lastSyncedAt) return;
 
+    // "Synced" is for a profile that matches its pack, and this compared two lists.
+    // What stopped the last sync need not be on either: a resource pack, or a jar
+    // that is listed and not there. Only a sync that finishes takes its message
+    // back, so while there is one the profile stays failed, with the reason on the
+    // page.
+    const failed = current.errorMessage !== undefined;
     await writeSyncState(profileId, {
       ...current,
       pendingUpdates: pending,
-      status: pending > 0 ? 'updates-available' : 'synced',
+      status: pending > 0 ? 'updates-available' : failed ? 'error' : 'synced',
     });
     log.info(
       pending > 0
-        ? `${profile.name}: the pack moved — ${pending} mod(s) differ from the manifest`
-        : `${profile.name}: up to date with the pack`,
+        ? `${profile.name}: the pack moved — ${pending} entries differ from the manifest`
+        : `${profile.name}: ${failed ? 'the pack has not moved since the sync that failed' : 'up to date with the pack'}`,
     );
   } catch (err) {
     // A check the player never asked for must not turn a working profile red.
@@ -440,7 +454,7 @@ async function fetchModEntry(
     try {
       await fs.copyFile(resolved.localPath, part);
       await verifyDownload(part, hashes, entry.name);
-      await fs.rename(part, destPath);
+      await renameIntoPlace(part, destPath);
     } catch (err) {
       await fs.rm(part, { force: true });
       throw err;
@@ -455,6 +469,26 @@ async function fetchModEntry(
 }
 
 // ── Manifest sync ──────────────────────────────────────────
+
+/**
+ * Whether `mod` is a copy the player put into the profile of what `entry` ships.
+ *
+ * A pack names its entries as it likes and says beside the name which project
+ * each is, while a mod from the search has the project for its name. Told apart
+ * by name alone, a pack that began to ship a mod the player already had put a
+ * second build of it into `mods/`, and with two of one mod in there the loader
+ * stops before the game has drawn anything.
+ */
+function isPlayersCopy(mod: InstalledMod, entry: ModEntry): boolean {
+  if (mod.fromManifest) return false;
+  const project = projectOf(entry);
+  return mod.id === entry.id || (project !== undefined && isProject(mod, project));
+}
+
+/** The record an entry of the manifest carries on: the pack's own, or the player's copy. */
+function recordOf(mods: InstalledMod[], entry: ModEntry): InstalledMod | undefined {
+  return mods.find((mod) => mod.id === entry.id) ?? mods.find((mod) => isPlayersCopy(mod, entry));
+}
 
 /**
  * Refuse a manifest from somewhere else that names a file on this computer.
@@ -488,7 +522,7 @@ function assertLocalFilesAllowed(
 
 function parseManifest(body: unknown, profileName: string): ModManifest {
   const parsed = modManifestSchema.safeParse(body);
-  if (parsed.success) return parsed.data;
+  if (parsed.success) return withDistinctEntries(parsed.data);
 
   log.error(`Manifest validation failed for ${profileName}:`, parsed.error.issues);
   throw new Error(
@@ -632,6 +666,14 @@ async function runSync(profileId: string, supplied?: ModManifest): Promise<void>
   const signal = beginJob(profileId);
   const previousState = await readSyncState(profileId);
 
+  // Filled as the config files are gone through, and kept however the sync ends.
+  // The game starts after a sync that failed, too: a file that had been delivered
+  // and was not on record was delivered again at the next launch, over whatever
+  // the player had changed in it since, and at every launch after that for as
+  // long as some other file of the pack could not be fetched.
+  const appliedConfigs: Record<string, string> = {};
+  const deliveredSoFar = () => ({ ...previousState.appliedConfigs, ...appliedConfigs });
+
   try {
     const settings = await getSettings();
 
@@ -751,7 +793,7 @@ async function runSync(profileId: string, supplied?: ModManifest): Promise<void>
       throwIfCancelled(signal, 'Sync');
       reportCheck();
 
-      const previous = existing.find((m) => m.id === entry.id);
+      const previous = recordOf(existing, entry);
       const resolved = await resolveModEntry(entry, manifest);
       // A mod the player switched off stays off, whether or not this sync has
       // to fetch a new build of it. Both the file looked for and the file
@@ -815,13 +857,25 @@ async function runSync(profileId: string, supplied?: ModManifest): Promise<void>
         installing: true,
       });
 
+    /** Whether something this manifest ships goes by that file name now. */
+    const shipped = (fileName: string) =>
+      plannedMods.some(({ resolved }) => isSameModFile(resolved.fileName, fileName));
+
     // A version bump changes the filename; this drops the file it replaced, at
     // whichever of the two names that file is under while the mod is `enabled`.
-    const dropReplaced = async ({ previous, resolved }: PlannedMod, enabled: boolean) => {
-      if (previous && !isSameModFile(previous.fileName, resolved.fileName)) {
+    const dropReplaced = async ({ previous }: PlannedMod, enabled: boolean) => {
+      if (previous && !shipped(previous.fileName)) {
         await fs.rm(modFilePath(modsDir, previous.fileName, enabled), { force: true });
       }
     };
+
+    // A build that is there already may have come with a sync that could not take
+    // away the one before it — Windows refuses while the game has that open. It is
+    // asked for here because no download will: until this, both stayed in the
+    // folder for good, and only the new one was on any list.
+    for (const planned of plannedMods) {
+      if (planned.present) await dropReplaced(planned, planned.enabled);
+    }
 
     // As many at a time as the downloads setting says. That setting was only
     // ever read for the game's own libraries and assets, so a pack of two
@@ -842,7 +896,6 @@ async function runSync(profileId: string, supplied?: ModManifest): Promise<void>
     );
 
     // Config overrides, resolved relative to the profile's .minecraft directory.
-    const appliedConfigs: Record<string, string> = {};
     let configsWritten = 0;
 
     for (const { config, gameDir, dest, write } of plannedConfigs) {
@@ -869,12 +922,18 @@ async function runSync(profileId: string, supplied?: ModManifest): Promise<void>
       if (version) appliedConfigs[config.path] = version;
     }
 
-    // The resource packs and shaders below take no signal of their own, so this
-    // is the last point at which a cancel is still honoured.
-    throwIfCancelled(signal, 'Sync');
     const mcVersion = manifest.minecraftVersion;
-    await syncContentFromManifest('resourcepacks', profileId, manifest.resourcePacks, mcVersion);
-    await syncContentFromManifest('shaders', profileId, manifest.shaders, mcVersion);
+    for (const [kind, shippedContent] of [
+      ['resourcepacks', manifest.resourcePacks],
+      ['shaders', manifest.shaders],
+    ] as const) {
+      throwIfCancelled(signal, 'Sync');
+      await syncContentFromManifest(kind, profileId, shippedContent, mcVersion, signal);
+    }
+    // The last point at which a cancel is honoured. One pressed while a shader
+    // came down is heard here: answered with yes and then forgotten, it left a
+    // launch to start the game.
+    throwIfCancelled(signal, 'Sync');
 
     // Mods the pack put here and no longer ships. They go, always: a profile
     // that follows a pack is meant to match it, and a mod the server dropped is
@@ -911,7 +970,7 @@ async function runSync(profileId: string, supplied?: ModManifest): Promise<void>
         // which the plan's answer was written back over theirs. The mod came
         // out of the sync marked on with its file under the other name, so the
         // next sync called it missing and fetched it again beside that file.
-        const enabled = mods.find((m) => m.id === entry.id)?.enabled ?? planned.enabled;
+        const enabled = recordOf(mods, entry)?.enabled ?? planned.enabled;
         if (enabled !== planned.enabled) {
           // What this sync fetched is under the name the plan gave it, and what
           // it replaced was moved by the switch before the cleanup looked.
@@ -938,7 +997,18 @@ async function runSync(profileId: string, supplied?: ModManifest): Promise<void>
         });
       }
 
-      const userInstalled = mods.filter((m) => !m.fromManifest);
+      // What the player had of a mod the pack ships now makes way for the pack's
+      // build, which is the one the server was set up with. The file as well: one
+      // installed while the downloads ran is not what the plan replaced.
+      const takenOver = mods.filter((m) => entries.some((entry) => isPlayersCopy(m, entry)));
+      for (const mod of takenOver) {
+        if (!shipped(mod.fileName)) {
+          await fs.rm(modFilePath(modsDir, mod.fileName, mod.enabled), { force: true });
+        }
+        log.info(`${profile.name}: ${mod.name} comes with the pack now, in place of the player's`);
+      }
+
+      const userInstalled = mods.filter((m) => !m.fromManifest && !takenOver.includes(m));
       const stale = mods.filter((m) => m.fromManifest && !keptIds.has(m.id));
       for (const mod of stale) {
         // Unless something the pack still ships is now living in that file. A
@@ -991,12 +1061,13 @@ async function runSync(profileId: string, supplied?: ModManifest): Promise<void>
     // then started the game anyway, on whatever half of the update had landed.
     if (isCancellation(err)) {
       log.info(`Manifest sync cancelled for ${profile.name}`);
-      await writeSyncState(profileId, previousState);
+      await writeSyncState(profileId, { ...previousState, appliedConfigs: deliveredSoFar() });
       throw err;
     }
     const message = err instanceof Error ? err.message : String(err);
     await writeSyncState(profileId, {
       ...previousState,
+      appliedConfigs: deliveredSoFar(),
       status: 'error',
       errorMessage: message,
       noConnection: isConnectionFailure(err),
@@ -1128,6 +1199,10 @@ export async function installResolvedMod(
  * fail to install — it installs perfectly and then takes the game down during
  * startup, which is the single most common way a working profile stops working.
  * Their names come back so the UI can say what arrived unasked.
+ *
+ * They go in first. A library that nothing uses yet does no harm, and when one
+ * does not arrive the profile is as it was, which is what "could not install"
+ * says. With the mod in first, it was there all the same, without its library.
  */
 export async function installModFromSearch(
   profileId: string,
@@ -1135,12 +1210,13 @@ export async function installModFromSearch(
   versionId?: string,
 ): Promise<ModInstallResult> {
   const version = await resolveInstallVersion(profileId, mod, versionId);
+  const dependencies = await installRequiredDependencies(profileId, version);
   await installResolvedMod(
     profileId,
     { id: mod.id, name: mod.name, source: 'modrinth' },
     downloadFor(version),
   );
-  return { dependencies: await installRequiredDependencies(profileId, version) };
+  return { dependencies };
 }
 
 /**
@@ -1162,6 +1238,47 @@ export async function installModrinthVersion(
 }
 
 /**
+ * Switch on a mod the profile has, as the build it is, or put the one that fits in
+ * its place where that build is of no use.
+ *
+ * It stays what it is where Modrinth has it for this version of the game: nobody
+ * asked for a newer one. A profile that went to another version keeps its mods,
+ * though, and those that then stopped it from starting are the ones that were
+ * switched off. And a file can be gone while its line is still on the list.
+ */
+export async function switchOnWhatFits(
+  profileId: string,
+  off: InstalledMod,
+  fits: { projectId: string; name: string; version: ModrinthVersion },
+  target: { minecraftVersion: string; modLoader: ModLoaderType },
+): Promise<void> {
+  const builds = await getModVersions(
+    fits.projectId,
+    target.minecraftVersion,
+    acceptedLoaders(target.modLoader),
+  );
+  const isForThisVersion = builds.some((build) =>
+    build.files.some((file) => isSameModFile(file.filename, off.fileName)),
+  );
+  const isThere = await fileExists(
+    modFilePath(paths.profileModsDir(profileId), off.fileName, false),
+  );
+
+  let { id } = off;
+  if (!isForThisVersion || !isThere) {
+    // It takes over that the other was switched off, and is switched on with it.
+    const installed = await installResolvedMod(
+      profileId,
+      { id: fits.projectId, name: fits.name, source: 'modrinth' },
+      downloadFor(fits.version),
+      off.id,
+    );
+    id = installed.id;
+  }
+  await toggleModEnabled(profileId, id, true);
+}
+
+/**
  * Install everything a build cannot start without into the profile: what it
  * requires, and what those require in turn.
  *
@@ -1169,8 +1286,12 @@ export async function installModrinthVersion(
  * disagree: a `version_id` the publisher named is honoured when it fits this
  * Minecraft version, and the newest build that does fit is used when it does
  * not. A dependency with no usable build is logged and skipped — the
- * compatibility check reports that case before anything is downloaded, and
- * failing here would leave the mod itself installed and the profile half done.
+ * compatibility check reports that case before anything is downloaded, and the
+ * player has seen it there and gone on.
+ *
+ * One the profile has, switched off, is switched on. It is no use to the mod
+ * where it is, and a second copy of it would be none either. See
+ * {@link switchOnWhatFits} for one that is for another version of the game.
  *
  * Returns the names it added, in order.
  */
@@ -1181,18 +1302,17 @@ export async function installRequiredDependencies(
   const profile = await getProfile(profileId);
   if (!profile) return [];
 
-  const { resolved, unresolved } = await resolveDependencies(
-    version,
-    profile,
-    await readLockFile(profileId),
-  );
+  const installed = await readLockFile(profileId);
+  const { resolved, unresolved } = await resolveDependencies(version, profile, installed);
   for (const name of unresolved) {
     log.warn(`Dependency ${name} has no build for MC ${profile.minecraftVersion}`);
   }
 
   const added: string[] = [];
   for (const dep of resolved) {
-    await installModrinthVersion(profileId, dep.projectId, dep.name, dep.version);
+    const off = installed.find((mod) => !mod.enabled && isProject(mod, dep.projectId));
+    if (off) await switchOnWhatFits(profileId, off, dep, profile);
+    else await installModrinthVersion(profileId, dep.projectId, dep.name, dep.version);
     added.push(dep.name);
   }
   return added;

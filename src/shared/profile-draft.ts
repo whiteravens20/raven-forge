@@ -1,5 +1,6 @@
 // Copyright (C) 2026 White Ravens. AGPL-3.0-only with an additional term; see LICENSE and NOTICE.
 
+import { isSecureContentUrl } from './content-url';
 import { MAX_RAM_MB, MIN_RAM_MB } from './constants';
 
 /**
@@ -13,16 +14,12 @@ import { MAX_RAM_MB, MIN_RAM_MB } from './constants';
  * usual mistakes are answered beside the field, in the player's language.
  */
 
-/** An address a manifest can be fetched from: something that parses, over http(s). */
-export function isManifestUrl(value: string): boolean {
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    return false;
-  }
-  return url.protocol === 'https:' || url.protocol === 'http:';
-}
+/**
+ * An address a manifest can be fetched from. The rule is the one a sync has, so
+ * that what it would refuse at every launch is refused here, beside the field and
+ * before the profile is saved.
+ */
+export const isManifestUrl = isSecureContentUrl;
 
 export function isServerPort(value: number): boolean {
   return Number.isInteger(value) && value >= 1 && value <= 65535;

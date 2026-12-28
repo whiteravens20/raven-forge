@@ -61,7 +61,8 @@ const isFolder = (target: string): Promise<boolean> =>
   );
 
 /**
- * Give a finished file its name, in place of whatever has that name now.
+ * Give a finished file its name, in place of whatever has that name now. Or a
+ * folder, where nothing has the name.
  *
  * On Windows this is refused for as long as anything has the file being
  * replaced open: another write that is replacing it at this very moment, an
@@ -72,6 +73,9 @@ const isFolder = (target: string): Promise<boolean> =>
  * again, for about two and a half seconds in all, before the write is called
  * failed. The waits are unequal on purpose: writers that collided once would
  * otherwise come back in step and collide again.
+ *
+ * A folder is refused for as long as any file in it is open, so one that has just
+ * been filled is refused more readily than a single file.
  *
  * Everywhere else a rename is not refused for that reason, and what it is
  * refused for does not pass by itself.
@@ -155,7 +159,7 @@ export async function keepToOwner(file: string): Promise<void> {
  */
 export async function writeFileAtomic(
   file: string,
-  contents: string,
+  contents: string | Uint8Array,
   mode?: number,
 ): Promise<void> {
   await fs.mkdir(path.dirname(file), { recursive: true });

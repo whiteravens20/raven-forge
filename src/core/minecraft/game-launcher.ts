@@ -14,6 +14,7 @@ import { getAuthState, getMinecraftAccessToken } from '../auth/microsoft-auth';
 import { getProfile, recordPlaySession, updateProfile } from '../profiles/profile-manager';
 import { setGamePresence, clearGamePresence } from '../discord/rich-presence';
 import { loaderLabel } from '../../shared/labels';
+import { noteIncompatibleResourcePacks } from '../mods/content-manager';
 import { syncManifest } from '../mods/mod-sync';
 import { ensureJavaVersion, resolveChosenJava } from '../java/java-manager';
 import {
@@ -518,6 +519,8 @@ async function runLaunch(options: LaunchOptions, job: LaunchJob): Promise<void> 
   let player = account;
   if (account.type === 'microsoft' && !offline) {
     accessToken = await getMinecraftAccessToken(account.id);
+    // Signing in again can take as long as the services take, and has no signal.
+    throwIfCancelled(signal, 'Launch');
     player = (await getAuthState()).accounts.find((a) => a.id === account.id) ?? account;
   } else if (offline && account.type === 'microsoft') {
     log.info(`Offline launch for ${profile.name} — not contacting the auth servers.`);
@@ -664,7 +667,15 @@ async function runLaunch(options: LaunchOptions, job: LaunchJob): Promise<void> 
     log.warn(`Could not write the game options of ${profile.name}: ${String(err)}`);
   }
 
+  try {
+    await noteIncompatibleResourcePacks(profile.id);
+  } catch (err) {
+    log.warn(`Could not name the resource packs for another version in ${profile.name}:`, err);
+  }
+
   const javaBinary = await windowlessJava(java.path);
+  // The last look before there is a process. Nothing is waited for after it.
+  throwIfCancelled(signal, 'Launch');
   log.info(`Launching: ${javaBinary} ${finalArgs.join(' ').substring(0, 200)}...`);
 
   const child = spawn(javaBinary, finalArgs, {

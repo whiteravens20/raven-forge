@@ -680,7 +680,7 @@
   "privacy.dest.body": "Asking any computer on the internet for something tells it your IP address — the number your internet provider gave your connection. That happens with every website you open, and with everything below. Nothing else about you goes with it.",
   "privacy.dest.nothing": "Only the request for the files. Nothing about you.",
   "privacy.dest.auth.who": "Microsoft, Xbox and Mojang",
-  "privacy.dest.auth.when": "when you sign in with Microsoft",
+  "privacy.dest.auth.when": "when you sign in with Microsoft, and to show your skin",
   "privacy.dest.auth.sends": "You sign in on Microsoft’s own page, in a window of its own — the launcher never sees your password. Back come your player name, your skin, and permission to start the game. In offline mode this never happens at all.",
   "privacy.dest.mojang.who": "Mojang",
   "privacy.dest.mojang.when": "when installing or starting the game",

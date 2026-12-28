@@ -14,7 +14,7 @@ import {
   isFirstPartyManifestUrl,
   trustedKeyRing,
 } from '../src/shared/branding';
-import { isLoopbackUrl, isSecureContentUrl } from '../src/shared/validators';
+import { isLoopbackUrl, isSecureContentUrl } from '../src/shared/content-url';
 import type { TrustedKey } from '../src/shared/ipc-types';
 
 /**

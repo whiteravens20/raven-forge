@@ -171,16 +171,17 @@ export async function updateMods(profileId: string, modIds: string[]): Promise<M
           ? mod.name
           : await getProjectTitle(update.projectId).catch(() => mod.name);
 
+      // A new build may want something the old one did not — a split-off API, a
+      // library that used to be bundled. Installing without them is the failure
+      // mode this whole feature is supposed to prevent, so they go in first: when
+      // one does not arrive, the build that works is still there.
+      await installRequiredDependencies(profileId, version);
       await installResolvedMod(
         profileId,
         { id: update.projectId, name, source: 'modrinth' },
         downloadFor(version),
         mod.id,
       );
-      // A new build may want something the old one did not — a split-off API, a
-      // library that used to be bundled. Installing without them is the failure
-      // mode this whole feature is supposed to prevent.
-      await installRequiredDependencies(profileId, version);
 
       updated.push(name);
       log.info(`Updated ${name} to ${update.versionNumber} in profile ${profileId}`);

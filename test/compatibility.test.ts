@@ -406,3 +406,40 @@ describe('requiredDependencies', () => {
     expect(requiredDependencies(version, [byHand])).toEqual([]);
   });
 });
+
+describe('a mod that is switched off', () => {
+  const listed = (over: Partial<InstalledMod>): InstalledMod => ({
+    id: 'lib',
+    name: 'Library',
+    version: '1',
+    source: 'modrinth',
+    fileName: 'lib.jar',
+    enabled: true,
+    fromManifest: false,
+    ...over,
+  });
+  const needing = (dependency_type: 'required' | 'incompatible') =>
+    build({ dependencies: [{ project_id: 'lib', version_id: null, dependency_type }] });
+
+  it('is no use to a mod that needs it, and is named among what comes with that', async () => {
+    getModVersions.mockImplementation((id: string) =>
+      id === 'lib' ? [build({ id: 'v-lib', project_id: 'lib' })] : [needing('required')],
+    );
+
+    expect((await planModInstall(FABRIC_1214, MOD, [listed({})])).dependencies).toEqual([]);
+    expect(
+      (await planModInstall(FABRIC_1214, MOD, [listed({ enabled: false })])).dependencies,
+    ).toEqual(['Project lib']);
+  });
+
+  it('is in nobody’s way', async () => {
+    respond({ bothNarrowed: [needing('incompatible')] });
+
+    expect((await planModInstall(FABRIC_1214, MOD, [listed({})])).issues).toEqual([
+      { kind: 'conflicts-with', names: ['Library'] },
+    ]);
+    expect((await planModInstall(FABRIC_1214, MOD, [listed({ enabled: false })])).issues).toEqual(
+      [],
+    );
+  });
+});

@@ -8,6 +8,7 @@ import { log } from '../../main/logger';
 import { paths } from '../config/paths';
 import { OWNER_ONLY, keepToOwner, writeJsonAtomic } from '../util/atomic-file';
 import { serializeByKey } from '../util/serialize';
+import { shareableAddress } from '../util/shareable-address';
 import { profileSchema, storedProfileSchema } from '../../shared/validators';
 import type {
   OrphanedProfile,
@@ -512,11 +513,15 @@ export async function duplicateProfile(profileId: string, name?: string): Promis
  * a path into this computer, with the account's name in it as often as not,
  * and an import drops it in any case; the image is a file in the profile's
  * directory, which the export does not carry.
+ *
+ * The address of the pack it follows says which pack that is, and no more: a
+ * private one can hold a login or a token, which is what lets a player in.
  */
 export async function exportProfile(profileId: string): Promise<string> {
   const profile = await getProfile(profileId);
   if (!profile) throw new Error(`Profile ${profileId} not found`);
   const { customJavaPath: _java, iconPath: _icon, ...shared } = profile;
+  if (shared.manifestUrl) shared.manifestUrl = shareableAddress(shared.manifestUrl);
   return JSON.stringify(shared, null, 2);
 }
 

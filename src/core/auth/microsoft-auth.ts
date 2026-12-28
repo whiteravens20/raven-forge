@@ -125,6 +125,12 @@ async function getMsAuthCode(): Promise<{ code: string; verifier: string }> {
 
       const parsed = new URL(url);
       const error = parsed.searchParams.get('error');
+      // "Cancel" on Microsoft's page, which is no more a failure than closing the
+      // window is.
+      if (error === 'access_denied') {
+        settle(() => reject(new CancelledError('Sign-in')));
+        return;
+      }
       if (error) {
         settle(() =>
           reject(
@@ -389,6 +395,7 @@ function pushAuthState(): void {
 async function fullMicrosoftAuthChain(
   msAccessToken: string,
   msRefreshToken: string,
+  options: { renewing?: boolean } = {},
 ): Promise<MinecraftAccount> {
   log.info('Auth chain: Xbox Live...');
   const xbl = await authenticateXboxLive(msAccessToken);
@@ -410,10 +417,11 @@ async function fullMicrosoftAuthChain(
     skinUrl: activeSkinUrl(profile),
   };
 
-  await saveAccount(account, msRefreshToken, {
+  const session = {
     accessToken: mcAuth.access_token,
     expiresAt: Date.now() + mcAuth.expires_in * 1000,
-  });
+  };
+  await saveAccount(account, msRefreshToken, session, options);
   log.info(`Authenticated Microsoft account: ${account.username}`);
   return account;
 }
@@ -537,7 +545,9 @@ async function refreshAccount(accountId: string): Promise<MinecraftAccount> {
 
   log.info(`Refreshing tokens for account: ${existing.username}`);
   const tokens = await refreshMsTokens(refreshToken);
-  const account = await fullMicrosoftAuthChain(tokens.access_token, tokens.refresh_token);
+  const account = await fullMicrosoftAuthChain(tokens.access_token, tokens.refresh_token, {
+    renewing: true,
+  });
   pushAuthState();
   return account;
 }

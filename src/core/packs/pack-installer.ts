@@ -10,12 +10,13 @@ import { assertSecureAnswer, readJsonCapped } from '../net/json';
 import { createProfile, deleteProfile } from '../profiles/profile-manager';
 import { syncManifest } from '../mods/mod-sync';
 import { mutateLockFile } from '../mods/lock-file';
+import { withDistinctEntries } from '../mods/manifest-entries';
 import { getModVersions, primaryFile } from '../mods/modrinth-api';
 import { loaderLabel } from '../../shared/labels';
 import { readMrpack, applyOverrides, type MrpackContents, type MrpackFile } from './mrpack';
 import { needsAsking, reviewManifest, reviewMrpack, type ReviewFindings } from './pack-review';
 import { MODRINTH_CDN_FILE } from '../../shared/constants';
-import { assertSecureContentUrl } from '../../shared/validators';
+import { assertSecureContentUrl } from '../../shared/content-url';
 import {
   formatRamGb,
   isPlausiblePackRam,
@@ -141,7 +142,7 @@ export function mrpackToManifest(pack: MrpackContents): ModManifest {
     }
   }
 
-  return manifest;
+  return withDistinctEntries(manifest);
 }
 
 /**
@@ -223,14 +224,12 @@ async function firstSync(profile: Profile, supplied?: ModManifest): Promise<Pack
  * They are unpacked with the rest of `overrides/`, and until they were also
  * written down here they were jars the launcher did not know it had: not on the
  * mods page, so not something to switch off or remove, and left out when the
- * profile was exported again. A file the pack's index also names is the index's
- * — that copy is the one the sync writes and keeps.
+ * profile was exported again.
  */
 function bundledMods(pack: MrpackContents): InstalledMod[] {
-  const indexed = new Set(pack.files.map((file) => file.path.toLowerCase()));
   return pack.overrides.flatMap((override) => {
     const fileName = /^mods\/([^/]+\.jar)$/i.exec(override.path)?.[1];
-    if (!fileName || indexed.has(override.path.toLowerCase())) return [];
+    if (!fileName) return [];
     return [
       {
         id: `bundled-${fileName}`,
@@ -260,8 +259,7 @@ export async function importMrpack(
   });
 
   // Overrides go down before the sync, so a config the pack ships is in place
-  // the first time the game reads it — and so a manifest-supplied file of the
-  // same path wins, which is the order the format intends.
+  // the first time the game reads it.
   try {
     const written = await applyOverrides(
       paths.profileGameDir(profile.id),

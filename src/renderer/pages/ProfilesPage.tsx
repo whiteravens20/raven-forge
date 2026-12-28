@@ -289,6 +289,14 @@ export function ProfilesPage() {
   const [saveError, setSaveError] = useState<string | null>(null);
 
   const selectedProfile = profiles.find((p) => p.id === selectedId);
+  /**
+   * The profile the edit form was opened for, which is the one it saves. Not
+   * whichever is selected by then: a profile that was put back, or made, while
+   * the form is open takes the selection, and "Save" under "Edit: Survival" then
+   * wrote Survival's settings into that one.
+   */
+  const [editedId, setEditedId] = useState<string | null>(null);
+  const editedProfile = mode === 'edit' ? profiles.find((p) => p.id === editedId) : undefined;
 
   useEffect(() => {
     if (!selectedId) {
@@ -341,6 +349,7 @@ export function ProfilesPage() {
   const startEdit = () => {
     if (!selectedProfile) return;
     setDraft(profileToDraft(selectedProfile));
+    setEditedId(selectedProfile.id);
     setSaveError(null);
     setMode('edit');
   };
@@ -370,12 +379,8 @@ export function ProfilesPage() {
     // stay behind at the version they were built for, and a world opened by a
     // newer Minecraft is upgraded in place and will not open on the old one
     // again. Ask, but only where this profile actually has something to lose.
-    if (
-      mode === 'edit' &&
-      selectedProfile &&
-      draft.minecraftVersion !== selectedProfile.minecraftVersion
-    ) {
-      const r = await api.profiles.getFileSummary(selectedProfile.id);
+    if (editedProfile && draft.minecraftVersion !== editedProfile.minecraftVersion) {
+      const r = await api.profiles.getFileSummary(editedProfile.id);
       const summary = r.success ? r.data : undefined;
       if (summary && (summary.mods > 0 || summary.worlds > 0)) {
         setVersionChange(summary);
@@ -388,10 +393,10 @@ export function ProfilesPage() {
   /** Write the draft out. Split from `save` so the dialog can call it too. */
   const commit = async (backupFirst = false) => {
     setSaveError(null);
-    if (mode === 'edit' && selectedProfile && backupFirst) {
+    if (editedProfile && backupFirst) {
       // Before the profile moves, not after: a failed copy must leave the
       // profile exactly as it was rather than half-changed.
-      const backup = await api.profiles.backupWorlds(selectedProfile.id, 'version-change');
+      const backup = await api.profiles.backupWorlds(editedProfile.id, 'version-change');
       if (!backup.success) {
         setActionError(failureText(backup, t('versionChange.backupFailed')));
         return;
@@ -401,8 +406,8 @@ export function ProfilesPage() {
     const saved =
       mode === 'create'
         ? await createProfile(draft)
-        : mode === 'edit' && selectedProfile
-          ? await updateProfile(selectedProfile.id, draft)
+        : editedProfile
+          ? await updateProfile(editedProfile.id, draft)
           : undefined;
     // The form stays open over what was typed. It used to close either way,
     // and a profile the main process had refused was simply not there.
@@ -743,7 +748,7 @@ export function ProfilesPage() {
             saving={saving}
             saveError={saveError}
             isCreate={mode === 'create'}
-            profile={mode === 'edit' ? selectedProfile : undefined}
+            profile={editedProfile}
             machineMemoryMb={machineMemoryMb}
           />
         ) : selectedProfile ? (
@@ -812,9 +817,9 @@ export function ProfilesPage() {
         />
       )}
 
-      {versionChange && selectedProfile && (
+      {versionChange && editedProfile && (
         <VersionChangeDialog
-          from={selectedProfile.minecraftVersion}
+          from={editedProfile.minecraftVersion}
           to={draft.minecraftVersion}
           summary={versionChange}
           onCancel={() => setVersionChange(null)}
@@ -1223,6 +1228,13 @@ function ProfileForm({
   // below needs the draft as it is *then*, not as it was when the fetch began.
   const latest = useRef({ draft, onChange });
   latest.current = { draft, onChange };
+  // And as the other lookup has just left it. The two can answer before the page
+  // is drawn again, and the second then wrote the draft it knew over the first
+  // one's change: a new profile stayed on the version it had been filled in with.
+  const amend = useCallback((changes: Partial<DraftProfile>) => {
+    latest.current.draft = { ...latest.current.draft, ...changes };
+    latest.current.onChange(latest.current.draft);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -1233,17 +1245,6 @@ function ProfileForm({
         return;
       }
       setMcVersions(r.data);
-      // A new profile that nobody has chosen a version for yet starts on the
-      // newest release, which heads the list.
-      const now = latest.current;
-      if (
-        isCreate &&
-        !showSnapshots &&
-        now.draft.minecraftVersion === FALLBACK_MINECRAFT_VERSION &&
-        r.data[0] !== FALLBACK_MINECRAFT_VERSION
-      ) {
-        now.onChange({ ...now.draft, minecraftVersion: r.data[0], modLoaderVersion: undefined });
-      }
       // A profile already pinned to a snapshot opens with the toggle off, and
       // its own version is then not among the options — which a <select>
       // renders as whatever happens to be first. Turning the toggle on is the
@@ -1256,14 +1257,24 @@ function ProfileForm({
       // using it.
       if (snapshotsConsidered.current) return;
       snapshotsConsidered.current = true;
-      if (!showSnapshots && !r.data.includes(latest.current.draft.minecraftVersion)) {
+      if (showSnapshots) return;
+      const now = latest.current;
+      if (isCreate && now.draft.minecraftVersion === FALLBACK_MINECRAFT_VERSION) {
+        // A new profile that nobody has chosen a version for yet starts on the
+        // newest release, which heads the list. At the first look only, too: later
+        // on the same version in the draft is one somebody chose, and switching
+        // the snapshots on and off again used to change it for the newest.
+        if (r.data[0] !== FALLBACK_MINECRAFT_VERSION) {
+          amend({ minecraftVersion: r.data[0], modLoaderVersion: undefined });
+        }
+      } else if (!r.data.includes(now.draft.minecraftVersion)) {
         setShowSnapshots(true);
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [showSnapshots, isCreate]);
+  }, [showSnapshots, isCreate, amend]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1322,16 +1333,16 @@ function ProfileForm({
       //
       // On the list under another spelling counts as on it, and the draft takes
       // the list's: a pack names a Forge build by its number alone.
-      const { draft: current, onChange: apply } = latest.current;
+      const current = latest.current.draft;
       const listed = listedLoaderVersion(versions, current.modLoaderVersion, current.modLoader);
       if (listed === undefined || listed !== current.modLoaderVersion) {
-        apply({ ...current, modLoaderVersion: listed ?? defaultLoaderVersion(versions) });
+        amend({ modLoaderVersion: listed ?? defaultLoaderVersion(versions) });
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [draft.modLoader, draft.minecraftVersion]);
+  }, [draft.modLoader, draft.minecraftVersion, amend]);
 
   const t = useT();
   const recommendedLoaderVersion = defaultLoaderVersion(loaderVersions);

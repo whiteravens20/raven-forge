@@ -50,6 +50,15 @@ export class ZipWriter {
 
   private constructor(private readonly handle: fs.FileHandle) {}
 
+  /**
+   * All of `data`, from where the last write ended, or an error. A bare `write`
+   * promises neither: on a disk that is filling up it takes what still fits and
+   * calls that a success.
+   */
+  private async put(data: Buffer): Promise<void> {
+    await this.handle.writeFile(data);
+  }
+
   /** Open `file` for writing, truncating whatever was there. */
   static async create(file: string): Promise<ZipWriter> {
     return new ZipWriter(await fs.open(file, 'w'));
@@ -58,7 +67,7 @@ export class ZipWriter {
   /** An entry whose bytes are already in hand — the index, a small override. */
   async addBuffer(name: string, data: Buffer, when = new Date()): Promise<void> {
     await this.writeEntry(name, zlib.crc32(data), data.length, when, async () => {
-      await this.handle.write(data);
+      await this.put(data);
     });
   }
 
@@ -89,7 +98,7 @@ export class ZipWriter {
         // claiming a length it does not contain, which reads as corruption
         // rather than as the race it is.
         if (written > stat.size) throw new Error(`${name} changed while it was being packed`);
-        await this.handle.write(buffer);
+        await this.put(buffer);
       }
       if (written !== stat.size) throw new Error(`${name} changed while it was being packed`);
     });
@@ -126,8 +135,8 @@ export class ZipWriter {
     local.writeUInt16LE(0, 28); // extra
 
     const offset = this.offset;
-    await this.handle.write(local);
-    await this.handle.write(nameBytes);
+    await this.put(local);
+    await this.put(nameBytes);
     await writeData();
 
     this.offset += local.length + nameBytes.length + size;
@@ -161,8 +170,8 @@ export class ZipWriter {
         header.writeUInt16LE(0, 36); // internal attributes
         header.writeUInt32LE(0, 38); // external attributes
         header.writeUInt32LE(entry.offset, 42);
-        await this.handle.write(header);
-        await this.handle.write(entry.name);
+        await this.put(header);
+        await this.put(entry.name);
         this.offset += header.length + entry.name.length;
       }
 
@@ -175,7 +184,7 @@ export class ZipWriter {
       end.writeUInt32LE(this.offset - directoryOffset, 12);
       end.writeUInt32LE(directoryOffset, 16);
       end.writeUInt16LE(0, 20); // comment
-      await this.handle.write(end);
+      await this.put(end);
     } finally {
       await this.handle.close();
     }

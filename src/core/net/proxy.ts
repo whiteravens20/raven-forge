@@ -1,9 +1,10 @@
 // Copyright (C) 2026 White Ravens. AGPL-3.0-only with an additional term; see LICENSE and NOTICE.
 
 import { ProxyAgent, setGlobalDispatcher, getGlobalDispatcher, type Dispatcher } from 'undici';
-import { createSocksDispatcher, isSocksProxy } from './socks-dispatcher';
+import { bareHost, createSocksDispatcher, isSocksProxy } from './socks-dispatcher';
 import { session } from 'electron';
 import { log } from '../../main/logger';
+import { isLoopbackUrl } from '../../shared/content-url';
 import type { GlobalSettings } from '../../shared/ipc-types';
 
 /**
@@ -40,6 +41,22 @@ let appliedDispatcher: Dispatcher | undefined;
  */
 function dispatcherFor(url: string): Dispatcher {
   return isSocksProxy(url) ? createSocksDispatcher(url) : new ProxyAgent(url);
+}
+
+/**
+ * The same dispatcher, but for what is on this computer.
+ *
+ * A pack author serves the manifest they are working on from `localhost`, and a
+ * proxy that was asked for that looked on its own machine. Chromium never sends
+ * such an address to a proxy; undici does unless it is told not to.
+ */
+function exceptThisComputer(proxied: Dispatcher): Dispatcher {
+  return proxied.compose(
+    (dispatch) => (options, handler) =>
+      isLoopbackUrl(String(options.origin))
+        ? directDispatcher.dispatch(options, handler)
+        : dispatch(options, handler),
+  );
 }
 
 /**
@@ -99,7 +116,7 @@ export function proxyCredentialsFor(
 ): { username: string; password: string } | undefined {
   if (!appliedUrl) return undefined;
   const proxy = new URL(appliedUrl);
-  if (!proxy.username || proxy.hostname !== host) return undefined;
+  if (!proxy.username || bareHost(proxy.hostname) !== bareHost(host)) return undefined;
   const proxyPort = Number(proxy.port) || (proxy.protocol === 'https:' ? 443 : 80);
   if (proxyPort !== port) return undefined;
   return {
@@ -131,7 +148,7 @@ export async function applyProxySettings(settings: GlobalSettings): Promise<void
         }
       : { mode: 'system' },
   );
-  setGlobalDispatcher(dispatcher);
+  setGlobalDispatcher(url ? exceptThisComputer(dispatcher) : dispatcher);
 
   const replaced = appliedDispatcher;
   appliedDispatcher = url ? dispatcher : undefined;

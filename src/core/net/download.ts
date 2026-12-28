@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { constants as fsConstants } from 'node:fs';
-import { assertSecureContentUrl, isSecureContentUrl } from '../../shared/validators';
+import { assertSecureContentUrl, isSecureContentUrl } from '../../shared/content-url';
 import { expectedHash, type HashedEntry } from '../mods/integrity';
 import { serializeByKey } from '../util/serialize';
 import { flushToDisk, renameIntoPlace } from '../util/atomic-file';
@@ -191,7 +191,11 @@ async function receive(url: string, dest: string, options: DownloadOptions): Pro
           throw new Error(`Download exceeded the ${maxBytes}-byte limit: ${new URL(url).host}`);
         }
         digest?.update(value);
-        await handle.write(value);
+        // `writeFile`, which goes on from where the last one ended until all of it
+        // is written, and not `write`: on a disk that is filling up, that takes
+        // what still fits and calls it a success. The hash is of what arrived, so
+        // the file that had been cut off was then given its name as checked.
+        await handle.writeFile(value);
         onProgress?.(received, declared > 0 ? declared : undefined);
       }
       if (!checkedAgain) await flushToDisk(handle, dest);

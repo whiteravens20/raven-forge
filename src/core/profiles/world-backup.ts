@@ -5,6 +5,7 @@ import path from 'node:path';
 import { log } from '../../main/logger';
 import { paths } from '../config/paths';
 import { writeJsonAtomic } from '../util/atomic-file';
+import { isSymlink } from '../util/safe-path';
 import { getProfile, directorySize } from './profile-manager';
 import type { WorldBackup, WorldBackupReason } from '../../shared/ipc-types';
 
@@ -53,21 +54,53 @@ function backupDir(profileId: string, backupId: string): string {
   return path.join(paths.profileBackupsDir(profileId), backupId);
 }
 
+/**
+ * Where the profile's worlds are: the folder itself, where a link stands in its
+ * place — worlds kept on another drive, or shared between profiles.
+ *
+ * A copy of the link is a second name for the same worlds. That is what a backup
+ * of such a profile used to be, listed with its worlds and its size all the same,
+ * and the version change it had been taken for changed the worlds in it too.
+ */
 async function savesDirFor(profileId: string): Promise<string> {
   const profile = await getProfile(profileId);
   if (!profile) throw new Error(`Profile ${profileId} not found`);
-  return path.join(paths.profileGameDir(profile.id), 'saves');
+  const saves = path.join(paths.profileGameDir(profile.id), 'saves');
+  return fs.realpath(saves).catch(() => saves);
+}
+
+/** What a file system keeps for itself in the root of a drive. */
+const OF_THE_DRIVE = new Set(['lost+found', 'system volume information', '$recycle.bin']);
+
+/**
+ * Whether something in `saves/` is the drive's own and none of the player's. A link can
+ * lead to a whole drive, and the account the launcher runs under may neither read those
+ * folders nor remove them. A world can be called anything, so one of these names with a
+ * world in it is a world.
+ */
+async function isOfTheDrive(savesDir: string, name: string): Promise<boolean> {
+  if (!OF_THE_DRIVE.has(name.toLowerCase())) return false;
+  return fs.access(path.join(savesDir, name, 'level.dat')).then(
+    () => false,
+    () => true,
+  );
 }
 
 /** World folder names in a `saves/` directory; `[]` when there is no such thing. */
 async function worldsIn(savesDir: string): Promise<string[]> {
+  let entries;
   try {
-    return (await fs.readdir(savesDir, { withFileTypes: true }))
-      .filter((entry) => entry.isDirectory())
-      .map((entry) => entry.name);
+    entries = await fs.readdir(savesDir, { withFileTypes: true });
   } catch {
     return [];
   }
+  const worlds: string[] = [];
+  for (const entry of entries) {
+    if (entry.isDirectory() && !(await isOfTheDrive(savesDir, entry.name))) {
+      worlds.push(entry.name);
+    }
+  }
+  return worlds;
 }
 
 /**
@@ -106,6 +139,12 @@ export async function listBackups(profileId: string): Promise<WorldBackup[]> {
       .filter((entry) => entry.isDirectory() && ID_PATTERN.test(entry.name))
       .map(async (entry): Promise<WorldBackup | null> => {
         const dir = path.join(root, entry.name);
+        if (await isSymlink(path.join(dir, 'saves'))) {
+          // From before links were followed: the worlds as they are now, under
+          // another name. Offered here it would be relied on.
+          log.warn(`Ignoring backup ${entry.name} of profile ${profileId}: a link, and no copy`);
+          return null;
+        }
         try {
           const record = path.join(dir, 'backup.json');
           const meta = JSON.parse(await fs.readFile(record, 'utf-8')) as BackupRecord;
@@ -198,10 +237,14 @@ async function copyWorldsAside(profileId: string, reason: WorldBackupReason): Pr
 
   let bytes: number;
   try {
-    // Symlinks are copied as symlinks, not followed. A link in `saves/` points
-    // outside the profile as often as not, and a backup that silently swallowed
-    // whatever it aimed at would be a surprise in both directions.
-    await fs.cp(savesDir, path.join(dir, 'saves'), { recursive: true });
+    // Symlinks in `saves/` are copied as symlinks, not followed. A link there
+    // points outside the profile as often as not, and a backup that silently
+    // swallowed whatever it aimed at would be a surprise in both directions.
+    await fs.cp(savesDir, path.join(dir, 'saves'), {
+      recursive: true,
+      filter: async (from) =>
+        path.dirname(from) !== savesDir || !(await isOfTheDrive(savesDir, path.basename(from))),
+    });
     bytes = await directorySize(path.join(dir, 'saves'));
     const record: BackupRecord = { createdAt: createdAt.toISOString(), reason, worlds, bytes };
     await writeJsonAtomic(path.join(dir, 'backup.json'), record);
@@ -243,7 +286,7 @@ export async function restoreBackup(
 ): Promise<WorldBackup | null> {
   const dir = backupDir(profileId, backupId);
   const source = path.join(dir, 'saves');
-  if ((await worldsIn(source)).length === 0) {
+  if ((await isSymlink(source)) || (await worldsIn(source)).length === 0) {
     throw new Error('That backup holds no worlds — it may have been deleted or is incomplete.');
   }
 
@@ -251,7 +294,13 @@ export async function restoreBackup(
   const existing = await worldsIn(savesDir);
   const safety = existing.length > 0 ? await copyWorldsAside(profileId, 'before-restore') : null;
 
-  await fs.rm(savesDir, { recursive: true, force: true });
+  // Emptied and not removed. Where a link leads to it, the folder can be a drive
+  // of its own, which cannot be taken away and made again.
+  await fs.mkdir(savesDir, { recursive: true });
+  for (const name of await fs.readdir(savesDir)) {
+    if (await isOfTheDrive(savesDir, name)) continue;
+    await fs.rm(path.join(savesDir, name), { recursive: true, force: true });
+  }
   await fs.cp(source, savesDir, { recursive: true });
 
   log.info(`Restored world backup ${backupId} into profile ${profileId}`);

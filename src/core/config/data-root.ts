@@ -12,6 +12,7 @@ import {
   FILE_SETTINGS,
 } from '../../shared/constants';
 import type { DataRootSource } from '../../shared/ipc/settings';
+import { writeFileAtomic } from '../util/atomic-file';
 import { OWNER_ONLY_FOLDER } from './app-home';
 import { installerFolder } from './program-location';
 
@@ -109,11 +110,21 @@ function readPointer(): string | null {
   // A pointer an older build wrote is put into the form the uninstaller reads,
   // the first time it is read: otherwise an install whose data moved before
   // this build would go on carrying a pointer the uninstaller cannot follow.
+  // Beside its name and renamed onto it, for the reason `writeDataRootPointer`
+  // gives.
   if (!raw.subarray(0, 2).equals(UTF16LE_BOM)) {
+    const next = `${file}.new`;
     try {
-      fs.writeFileSync(file, encodePointer(dir));
+      fs.writeFileSync(next, encodePointer(dir));
+      fs.renameSync(next, file);
     } catch {
-      /* read-only home: it still reads, and the next start tries again */
+      // Read-only home, or a full disk: it still reads, and the next start tries
+      // again. Whatever keeps the new one from its name can keep it from going, too.
+      try {
+        fs.rmSync(next, { force: true });
+      } catch {
+        // The next start writes over it.
+      }
     }
   }
   return path.resolve(dir);
@@ -279,13 +290,18 @@ export function reloadDataRoot(): void {
  * Writing the default path as a pointer would work and is still not done: an
  * absent file is the state that survives the user's profile being copied to
  * another machine, where that path does not exist.
+ *
+ * Replaced whole or not at all. The pointer is the one record of where the data
+ * is, and an empty one reads as none: written in place, a full disk or a power
+ * cut left the launcher starting in its home with no profiles, and nothing to
+ * say that they were still in the other folder.
  */
 export async function writeDataRootPointer(dir: string | null): Promise<void> {
   const file = dataRootPointerFile();
   if (dir === null || path.resolve(dir) === path.resolve(defaultDataRoot())) {
     await fsp.rm(file, { force: true });
   } else {
-    await fsp.writeFile(file, encodePointer(path.resolve(dir)));
+    await writeFileAtomic(file, encodePointer(path.resolve(dir)));
   }
   reloadDataRoot();
 }

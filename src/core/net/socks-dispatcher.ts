@@ -34,6 +34,11 @@ export function isSocksProxy(url: string): boolean {
   }
 }
 
+/** An IPv6 address as a socket takes it: a URL writes `[::1]`, and that is no host. */
+export function bareHost(hostname: string): string {
+  return hostname.replace(/^\[(.*)\]$/, '$1');
+}
+
 /**
  * Build a dispatcher that opens every connection through a SOCKS proxy.
  *
@@ -53,7 +58,7 @@ export function createSocksDispatcher(proxyUrl: string): Dispatcher {
   if (!type) throw new Error(`Not a SOCKS proxy URL: ${parsed.protocol}`);
 
   const proxy = {
-    host: parsed.hostname,
+    host: bareHost(parsed.hostname),
     port: Number(parsed.port) || 1080,
     type,
     ...(parsed.username ? { userId: decodeURIComponent(parsed.username) } : {}),

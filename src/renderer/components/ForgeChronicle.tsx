@@ -6,6 +6,7 @@ import iconMono from '@assets/icons/icon-mono.svg?raw';
 import { InlineSvg } from '@components/ui/InlineSvg';
 import { useLocale, useT } from '@renderer/i18n';
 import { useRichT } from '@renderer/i18n/rich';
+import { useBackdropClose } from '@hooks/use-backdrop-close';
 import { useDialogFocus } from '@hooks/use-dialog-focus';
 
 interface ForgeChronicleProps {
@@ -35,6 +36,7 @@ export function ForgeChronicle({ onClose }: ForgeChronicleProps) {
   // readers still announce it and tabbing starts inside, but no control lights
   // up with a browser focus ring the moment the scroll unrolls.
   const dialogRef = useDialogFocus<HTMLElement>();
+  const backdrop = useBackdropClose(onClose);
 
   // Esc closes, matching every other dismissible surface in the app.
   useEffect(() => {
@@ -46,18 +48,16 @@ export function ForgeChronicle({ onClose }: ForgeChronicleProps) {
   }, [onClose]);
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-6"
-      onClick={onClose}
-      role="presentation"
-    >
-      <div className="rf-chronicle-veil absolute inset-0 bg-black/70 backdrop-blur-sm" />
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-6" role="presentation">
+      <div
+        className="rf-chronicle-veil absolute inset-0 bg-black/70 backdrop-blur-sm"
+        {...backdrop}
+      />
 
       <article
         ref={dialogRef}
         tabIndex={-1}
         className="rf-chronicle-scroll relative flex max-h-full w-full max-w-xl flex-col outline-none"
-        onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
         aria-labelledby="rf-chronicle-title"

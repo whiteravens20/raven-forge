@@ -37,9 +37,17 @@ const SUPPORTED_VERSIONS_SHOWN = 3;
 
 // ── Dependencies ───────────────────────────────────────────
 
+/** Whether the game loads it. One that is switched off is on the list and in no game. */
+function isLoaded(mod: InstalledIdentity & Partial<Pick<InstalledMod, 'enabled'>>): boolean {
+  return mod.enabled !== false;
+}
+
 /**
  * The required dependencies of a build that are not already in the profile —
  * the ones it names itself. What those need in turn is {@link resolveDependencies}.
+ *
+ * One that is there and switched off counts as missing: the build that needs it
+ * would not find it.
  */
 export function requiredDependencies(
   version: ModrinthVersion,
@@ -47,12 +55,12 @@ export function requiredDependencies(
 ): Array<{ projectId: string; versionId: string | null }> {
   return version.dependencies
     .filter((d) => d.dependency_type === 'required' && d.project_id)
-    .filter((d) => !installed.some((m) => isProject(m, d.project_id as string)))
+    .filter((d) => !installed.some((m) => isLoaded(m) && isProject(m, d.project_id as string)))
     .map((d) => ({ projectId: d.project_id as string, versionId: d.version_id }));
 }
 
 /**
- * Installed mods this build declares it cannot run beside.
+ * Installed mods this build declares it cannot run beside, of those that run.
  *
  * Only the build's own declaration is read, not the reverse. Catching "something
  * already installed forbids *this*" would mean fetching the current build of
@@ -64,7 +72,7 @@ function conflictingWith(version: ModrinthVersion, installed: InstalledMod[]): s
   return (
     version.dependencies
       .filter((d) => d.dependency_type === 'incompatible' && d.project_id)
-      .map((d) => installed.find((m) => isProject(m, d.project_id as string)))
+      .map((d) => installed.find((m) => isLoaded(m) && isProject(m, d.project_id as string)))
       .filter((m): m is InstalledMod => Boolean(m))
       // The installed name is already on hand and is what the player sees in
       // their own list — no reason to ask Modrinth what it calls that project.

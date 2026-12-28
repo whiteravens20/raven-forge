@@ -58,6 +58,25 @@ function spellings(secret: string): string[] {
 }
 
 /**
+ * The home directory in every spelling a path is printed in.
+ *
+ * As the system has it; with slashes for backslashes, which is how Java writes a
+ * Windows path in a URL; with every backslash twice, as in a quoted string. And
+ * each letter as its bytes: a URL has `%20` for a blank, and Java writes `ł` as
+ * `%C5%82` in one of its two ways of making one. An account called "Jan Kowalski"
+ * was in every report that said where a jar had been loaded from, which Fabric,
+ * Forge and Mixin all say at every start.
+ */
+function homeSpellings(home: string): RegExp {
+  const letters = [...home].map((letter) => {
+    if (letter === '\\') return '(?:\\\\{1,2}|/)';
+    const bytes = [...Buffer.from(letter, 'utf-8')].map((byte) => `%${byte.toString(16)}`).join('');
+    return `(?:${escapeRegExp(letter)}|${bytes})`;
+  });
+  return new RegExp(letters.join(''), 'gi');
+}
+
+/**
  * Strip credentials and personal details out of anything before it is written.
  *
  * `secrets` are the values this launch is known to have used — the access
@@ -83,14 +102,8 @@ export function redactSecrets(
 
   // Windows puts the account name in every absolute path — `C:\Users\Jan
   // Kowalski\AppData\…` — and so does a Linux home directory. The paths still
-  // have to be readable to be useful, so only the home prefix goes. Java writes
-  // the same Windows path with forward slashes wherever it makes a URL of it,
-  // so that spelling goes too.
-  if (home.length >= 3) {
-    for (const prefix of new Set([home, home.replaceAll('\\', '/')])) {
-      out = out.replace(new RegExp(escapeRegExp(prefix), 'gi'), '~');
-    }
-  }
+  // have to be readable to be useful, so only the home prefix goes.
+  if (home.length >= 3) out = out.replace(homeSpellings(home), '~');
 
   return out;
 }

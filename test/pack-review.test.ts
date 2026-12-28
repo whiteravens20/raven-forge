@@ -213,6 +213,7 @@ describe('a pack that brings something nobody has looked at', () => {
     ['a coremod', 'overrides/coremods/core.jar', 'coremods/core.jar'],
     ['one a client alone gets', 'client-overrides/mods/client.jar', 'mods/client.jar'],
     ['one in another case', 'overrides/mods/LOUD.JAR', 'mods/LOUD.JAR'],
+    ['one with a part named', 'overrides/mods/part.jar::$DATA', 'mods/part.jar::$DATA'],
   ])('lists %s', async (_what, entry, where) => {
     const result = await installer.importHandedOverMrpack(await packFile([], { [entry]: 'code' }));
 

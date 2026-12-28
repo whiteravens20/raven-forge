@@ -61,6 +61,11 @@ jobs:
       # block in the config and can try to talk to GitHub Releases from a job
       # that has no business doing so.
       - name: Package
+        env:
+          # What is tried before a release is a build from here, signing in included.
+          # Neither is a secret, and a fork without them gets a build for offline play.
+          RAVENFORGE_CLIENT_ID: ${{ secrets.RAVENFORGE_CLIENT_ID }}
+          RAVENFORGE_DISCORD_APP_ID: ${{ secrets.RAVENFORGE_DISCORD_APP_ID }}
         run: npm run ${{ matrix.script }} -- --publish never
 
       # electron-builder switches off, in the binary, the two ways an Electron

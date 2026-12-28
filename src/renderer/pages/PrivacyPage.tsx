@@ -9,6 +9,7 @@ import {
   MC_SERVICES_API,
   MOJANG_VERSION_MANIFEST,
   MOJANG_RESOURCES,
+  MOJANG_LIBRARIES,
   ADOPTIUM_API,
   FABRIC_META_API,
   QUILT_META_API,
@@ -37,6 +38,10 @@ import { openLink } from '@renderer/open';
  * code fetches from. Change an endpoint and this page changes with it; add one
  * and it will be missing here, which is the failure mode worth having, because
  * it is the only one a reader can spot.
+ *
+ * Not every address is a constant. Asked for a version, a loader or a runtime, a
+ * service answers with where its files are, and that is another server. Those are
+ * written out here by name.
  */
 
 /** `https://api.modrinth.com/v2` → `api.modrinth.com`. */
@@ -61,19 +66,33 @@ interface Destination {
 const DESTINATIONS: readonly Destination[] = [
   {
     who: 'privacy.dest.auth.who',
-    hosts: [host(MS_AUTH_BASE), host(XBOX_AUTH_URL), host(XSTS_AUTH_URL), host(MC_SERVICES_API)],
+    hosts: [
+      host(MS_AUTH_BASE),
+      host(XBOX_AUTH_URL),
+      host(XSTS_AUTH_URL),
+      host(MC_SERVICES_API),
+      // Where the profile says the picture of the skin is.
+      'textures.minecraft.net',
+    ],
     when: 'privacy.dest.auth.when',
     sends: 'privacy.dest.auth.sends',
   },
   {
     who: 'privacy.dest.mojang.who',
-    hosts: [host(MOJANG_VERSION_MANIFEST), host(MOJANG_RESOURCES)],
+    hosts: [
+      host(MOJANG_VERSION_MANIFEST),
+      // The game itself, from the address in the version's own file.
+      'piston-data.mojang.com',
+      host(MOJANG_LIBRARIES),
+      host(MOJANG_RESOURCES),
+    ],
     when: 'privacy.dest.mojang.when',
     sends: 'privacy.dest.nothing',
   },
   {
     who: 'privacy.dest.java.who',
-    hosts: [host(ADOPTIUM_API)],
+    // Adoptium keeps its builds as releases on GitHub, and says where.
+    hosts: [host(ADOPTIUM_API), 'github.com', 'release-assets.githubusercontent.com'],
     when: 'privacy.dest.java.when',
     sends: 'privacy.dest.java.sends',
   },
@@ -82,6 +101,9 @@ const DESTINATIONS: readonly Destination[] = [
     hosts: [
       host(FABRIC_META_API),
       host(QUILT_META_API),
+      // The libraries of the two, from the profiles they give out.
+      'maven.fabricmc.net',
+      'maven.quiltmc.org',
       host(FORGE_MAVEN_ROOT),
       host(FORGE_PROMOTIONS_URL),
       host(NEOFORGE_MAVEN_ROOT),
