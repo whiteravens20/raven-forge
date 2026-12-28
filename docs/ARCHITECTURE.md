@@ -464,7 +464,9 @@ let it (`canRunPrograms`, a file written there and asked for `X_OK`). On the sam
 volumes they are copied, the copy is counted and sized against the original, and
 only then is the pointer switched and the original removed. A marker file in
 both places names the other, so a move cut off by a crash or a power cut is
-finished or undone at the next start (`recoverInterruptedMove`). Whatever could
+finished or undone at the next start (`recoverInterruptedMove`), and only by the
+launcher that holds the single-instance lock: a second one started meanwhile
+leaves a move that is under way alone. Whatever could
 not be removed from the old place is reported by name rather than left behind
 unsaid. `core/config/storage-map.ts` measures every one of these places for the
 Settings and Privacy pages.

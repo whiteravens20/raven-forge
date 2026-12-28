@@ -54,14 +54,22 @@ export function establishAppHome(): AppHome {
   // of megabytes kept for a launcher.
   app.commandLine.appendSwitch('disk-cache-size', String(BROWSER_CACHE_BYTES));
 
-  // From here the data root can be asked for. Two things about it are put
-  // right before anything reads it: a move that was cut off half-way, and the
-  // diagnostics of an install whose data had moved before they moved with it.
+  return home;
+}
+
+/**
+ * Put two things about the data right before anything reads it: a move that was
+ * cut off half-way, and the diagnostics of an install whose data had moved before
+ * they moved with it.
+ *
+ * Behind the single-instance lock. A move that is half-way may be one that the
+ * copy that is running is making, and bringing its data back would leave some of
+ * it in one folder and the rest in the other.
+ */
+export function settleData(home: AppHome): void {
   const root = dataRoot();
   recoverInterruptedMove(root);
   carryDiagnostics(home.dir, root);
-
-  return home;
 }
 
 /**

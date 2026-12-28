@@ -2,7 +2,7 @@
 
 import { app, BrowserWindow, Menu, session } from 'electron';
 import { initLogger, log } from './logger';
-import { establishAppHome, homeRefused, refuseHome } from './home';
+import { establishAppHome, homeRefused, refuseHome, settleData } from './home';
 import type { AppHome } from '../core/config/app-home';
 import { createMainWindow, getMainWindow } from './window';
 import {
@@ -195,6 +195,7 @@ const home = establishAppHome();
 if (homeRefused(home)) {
   refuseHome(home);
 } else if (app.requestSingleInstanceLock()) {
+  settleData(home);
   registerAppLifecycle(home);
 } else {
   app.quit();

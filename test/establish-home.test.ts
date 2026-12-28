@@ -80,7 +80,7 @@ vi.mock('../src/core/config/data-root-move', () => ({
 vi.mock('../src/core/config/paths', () => ({ paths: {} }));
 vi.mock('../src/main/logger', () => ({ initLogger: vi.fn(), log: {} }));
 
-const { establishAppHome } = await import('../src/main/home');
+const { establishAppHome, settleData } = await import('../src/main/home');
 
 const savedDataDir = process.env[DATA_DIR_ENV];
 
@@ -170,14 +170,6 @@ describe('establishAppHome', () => {
     expect(mocks.appendSwitch).toHaveBeenCalledWith('disk-cache-size', String(BROWSER_CACHE_BYTES));
   });
 
-  it('recovers an interrupted move and carries diagnostics to the data root', () => {
-    establishAppHome();
-
-    expect(mocks.dataRoot).toHaveBeenCalledTimes(1);
-    expect(mocks.recoverInterruptedMove).toHaveBeenCalledWith(state.root);
-    expect(mocks.carryDiagnostics).toHaveBeenCalledWith(state.home.dir, state.root);
-  });
-
   it('performs the startup steps in order', () => {
     establishAppHome();
 
@@ -190,9 +182,16 @@ describe('establishAppHome', () => {
       'setPath sessionData',
       'setPath crashDumps',
       'appendSwitch disk-cache-size',
-      'dataRoot',
-      'recoverInterruptedMove',
-      'carryDiagnostics',
     ]);
+  });
+});
+
+describe('settleData', () => {
+  it('recovers an interrupted move, then carries the diagnostics to the data root', () => {
+    settleData(state.home);
+
+    expect(calls).toEqual(['dataRoot', 'recoverInterruptedMove', 'carryDiagnostics']);
+    expect(mocks.recoverInterruptedMove).toHaveBeenCalledWith(state.root);
+    expect(mocks.carryDiagnostics).toHaveBeenCalledWith(state.home.dir, state.root);
   });
 });
