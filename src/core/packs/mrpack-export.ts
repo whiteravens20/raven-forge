@@ -17,6 +17,7 @@ import type {
   MrpackExport,
   MrpackExportOptions,
 } from '../../shared/ipc-types';
+import { renameIntoPlace } from '../util/atomic-file';
 import { errorText } from '../util/error-text';
 
 /**
@@ -258,7 +259,9 @@ async function configOverrides(gameDir: string): Promise<string[]> {
  *
  * The file is written whole or not at all: a failure part-way removes what was
  * written rather than leaving a truncated archive that looks like a pack until
- * somebody tries to open it.
+ * somebody tries to open it. It is written beside its name and takes it once it is
+ * whole, so an earlier export by that name — the usual case, since the name
+ * suggested is the profile's — is there until there is something to replace it.
  */
 export async function exportProfileAsMrpack(
   profileId: string,
@@ -343,7 +346,8 @@ export async function exportProfileAsMrpack(
     );
   }
 
-  const zip = await ZipWriter.create(destPath);
+  const part = `${destPath}.part`;
+  const zip = await ZipWriter.create(part);
   let written = 0;
   try {
     await zip.addBuffer(
@@ -383,9 +387,10 @@ export async function exportProfileAsMrpack(
     }
 
     await zip.finish();
+    await renameIntoPlace(part, destPath);
   } catch (err) {
     await zip.abort();
-    await fs.rm(destPath, { force: true });
+    await fs.rm(part, { force: true });
     throw err;
   }
 
