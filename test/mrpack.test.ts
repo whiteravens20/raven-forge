@@ -326,6 +326,36 @@ describe('mrpackToManifest', () => {
     expect(manifest.mods[0].id).toBe('c'.repeat(32));
   });
 
+  it('gives each of two files of one project an id of its own', async () => {
+    const of = (name: string, sha512: string) =>
+      file({
+        path: name,
+        hashes: { sha512 },
+        downloads: [`https://cdn.modrinth.com/data/QAGBst4M/versions/v1/${path.basename(name)}`],
+      });
+    const manifest = mrpackToManifest(
+      await readMrpack(
+        await pack(
+          'one-project-twice',
+          index({
+            files: [
+              of('mods/puzzles-api.jar', 'c'.repeat(128)),
+              of('mods/puzzles-lib.jar', 'd'.repeat(128)),
+              of('resourcepacks/puzzles.zip', 'e'.repeat(128)),
+            ],
+          }),
+        ),
+      ),
+    );
+
+    expect(manifest.mods.map(({ id, projectId }) => ({ id, projectId }))).toEqual([
+      { id: 'QAGBst4M', projectId: undefined },
+      { id: `QAGBst4M-${'d'.repeat(12)}`, projectId: 'QAGBst4M' },
+    ]);
+    // A list of its own, in which nothing else has the id.
+    expect(manifest.resourcePacks.map((one) => one.id)).toEqual(['QAGBst4M']);
+  });
+
   it('keeps an optional mod, because the pack still ships it', async () => {
     const contents = index({
       files: [file({ path: 'mods/opt.jar', env: { client: 'optional', server: 'optional' } })],

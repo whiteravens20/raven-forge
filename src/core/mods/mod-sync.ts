@@ -17,6 +17,7 @@ import { getAllProfiles, getProfile, updateProfile } from '../profiles/profile-m
 import { getModVersions, getVersion, primaryFile, type ModrinthVersion } from './modrinth-api';
 import { readLockFile, mutateLockFile, modFilePath, isSameModFile } from './lock-file';
 import { resolveDependencies } from './compatibility';
+import { projectOf, withDistinctEntries } from './manifest-entries';
 import { acceptedLoaders } from '../../shared/constants';
 import { downloadToFile } from '../net/download';
 import { assertSecureAnswer, readJsonCapped } from '../net/json';
@@ -188,7 +189,7 @@ async function readCachedManifest(profileId: string): Promise<LoadedManifest | n
     const text = await fs.readFile(paths.profileManifestCacheFile(profileId), 'utf-8');
     const raw: unknown = JSON.parse(text);
     const parsed = modManifestSchema.safeParse(raw);
-    return parsed.success ? { raw, manifest: parsed.data } : null;
+    return parsed.success ? { raw, manifest: withDistinctEntries(parsed.data) } : null;
   } catch {
     return null;
   }
@@ -488,7 +489,7 @@ function assertLocalFilesAllowed(
 
 function parseManifest(body: unknown, profileName: string): ModManifest {
   const parsed = modManifestSchema.safeParse(body);
-  if (parsed.success) return parsed.data;
+  if (parsed.success) return withDistinctEntries(parsed.data);
 
   log.error(`Manifest validation failed for ${profileName}:`, parsed.error.issues);
   throw new Error(

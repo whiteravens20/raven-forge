@@ -10,6 +10,7 @@ import { assertSecureAnswer, readJsonCapped } from '../net/json';
 import { createProfile, deleteProfile } from '../profiles/profile-manager';
 import { syncManifest } from '../mods/mod-sync';
 import { mutateLockFile } from '../mods/lock-file';
+import { withDistinctEntries } from '../mods/manifest-entries';
 import { getModVersions, primaryFile } from '../mods/modrinth-api';
 import { loaderLabel } from '../../shared/labels';
 import { readMrpack, applyOverrides, type MrpackContents, type MrpackFile } from './mrpack';
@@ -141,7 +142,7 @@ export function mrpackToManifest(pack: MrpackContents): ModManifest {
     }
   }
 
-  return manifest;
+  return withDistinctEntries(manifest);
 }
 
 /**
