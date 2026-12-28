@@ -18,11 +18,14 @@ import { readZipEntry } from '../util/zip-read';
 
 /** A format: 46, or since 1.21.9 a number and one behind it, 69.0. */
 type Format = readonly [major: number, minor: number];
+type Range = readonly [from: Format, to: Format];
 
 /** The format since which a pack states a range as `supported_formats`: 1.20.2. */
 const RANGES_SINCE = 18;
 /** The format since which it states one as `min_format` and `max_format`: 1.21.9. */
 const MINORS_SINCE = 65;
+/** The lowest number a pack for several versions may have as its own. */
+const FIRST_IN_A_RANGE = 15;
 
 const ANY_MINOR = Number.MAX_SAFE_INTEGER;
 
@@ -58,43 +61,74 @@ export async function resourceFormatOf(clientJar: string): Promise<Format | null
   return isNumber(resource) ? [resource, 0] : null;
 }
 
-/** The formats a pack says it is for, as a game that takes `game` reads them. */
-function rangeOf(pack: Record<string, unknown>, game: Format): [from: Format, to: Format] | null {
-  if (game[0] >= MINORS_SINCE) {
-    const from = formatOf(pack.min_format, 0);
-    const to = formatOf(pack.max_format, ANY_MINOR);
-    if (from && to) return [from, to];
-  }
-  const supported = pack.supported_formats;
-  if (game[0] >= RANGES_SINCE && supported !== undefined) {
-    const { min_inclusive, max_inclusive } = (
-      Array.isArray(supported)
-        ? { min_inclusive: supported[0], max_inclusive: supported[1] }
-        : isNumber(supported)
-          ? { min_inclusive: supported, max_inclusive: supported }
-          : (supported ?? {})
-    ) as Record<string, unknown>;
-    if (isNumber(min_inclusive) && isNumber(max_inclusive)) {
-      return [
-        [min_inclusive, 0],
-        [max_inclusive, ANY_MINOR],
-      ];
-    }
-  }
-  if (!isNumber(pack.pack_format)) return null;
+/** `supported_formats`: two numbers, one, or an object with both ends. Null where the game reads none. */
+function supportedOf(value: unknown): readonly [from: number, to: number] | null {
+  const ends = isNumber(value)
+    ? [value, value]
+    : Array.isArray(value)
+      ? value
+      : [
+          (value as { min_inclusive?: unknown } | null)?.min_inclusive,
+          (value as { max_inclusive?: unknown } | null)?.max_inclusive,
+        ];
+  const [from, to] = ends as unknown[];
+  return ends.length === 2 && isNumber(from) && isNumber(to) && from <= to ? [from, to] : null;
+}
+
+/**
+ * The formats a pack says it is for, as a game from before 1.21.9 reads them: the
+ * pack's own number, and since 1.20.2 the range around it. A range that leaves the
+ * number out is not read. The game says so in its log and goes by the number.
+ */
+function rangeForOlderGames(pack: Record<string, unknown>, game: Format): Range | null {
+  const own = pack.pack_format;
+  if (!isNumber(own)) return null;
+  const supported = game[0] >= RANGES_SINCE ? supportedOf(pack.supported_formats) : null;
+  const [from, to] =
+    supported && supported[0] <= own && own <= supported[1] ? supported : [own, own];
   return [
-    [pack.pack_format, 0],
-    [pack.pack_format, ANY_MINOR],
+    [from, 0],
+    [to, ANY_MINOR],
   ];
 }
 
 /**
+ * The same as 1.21.9 and later read it, checked in the clients of 1.21.9 and 26.4.1.
+ *
+ * Those hold what a pack says against itself, and one that contradicts itself counts
+ * as made for no version at all. Null for such a one, and for one that names no
+ * format of theirs: the older fields go up to 64 and no further.
+ */
+function rangeForNewerGames(pack: Record<string, unknown>): Range | null {
+  const from = formatOf(pack.min_format, 0);
+  const to = formatOf(pack.max_format, ANY_MINOR);
+  if (!from || !to || isBefore(to, from)) return null;
+
+  const own = pack.pack_format;
+  const ownFits = isNumber(own) && own >= FIRST_IN_A_RANGE && from[0] <= own && own <= to[0];
+  if (from[0] >= MINORS_SINCE) {
+    // For these games alone, so the field the older ones read has no place in it.
+    const says = own === undefined || ownFits;
+    return says && pack.supported_formats === undefined ? [from, to] : null;
+  }
+  // For older games as well, so it has to tell them the same.
+  const supported = supportedOf(pack.supported_formats);
+  const agrees =
+    supported !== null &&
+    supported[0] === from[0] &&
+    (supported[1] === to[0] || supported[1] === MINORS_SINCE - 1);
+  return agrees && ownFits ? [from, to] : null;
+}
+
+/**
  * Whether the game would call this pack one for another version. False as well
- * where the pack does not say what it is for, which is the game's to deal with.
+ * where it finds no description of a pack at all, which it then does not list.
  */
 export async function isForAnotherVersion(packFile: string, game: Format): Promise<boolean> {
   const meta = (await readJson(packFile, 'pack.mcmeta')) as { pack?: unknown } | null;
   if (typeof meta?.pack !== 'object' || meta.pack === null) return false;
-  const range = rangeOf(meta.pack as Record<string, unknown>, game);
-  return range !== null && (isBefore(game, range[0]) || isBefore(range[1], game));
+  const pack = meta.pack as Record<string, unknown>;
+  const newer = game[0] >= MINORS_SINCE;
+  const range = newer ? rangeForNewerGames(pack) : rangeForOlderGames(pack, game);
+  return range ? isBefore(game, range[0]) || isBefore(range[1], game) : newer;
 }

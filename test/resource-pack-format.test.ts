@@ -110,10 +110,24 @@ describe('a resource pack made for another version', () => {
     [
       'a range by its ends',
       { resource: 46 },
-      { pack_format: 15, supported_formats: { min_inclusive: 18, max_inclusive: 34 } },
+      { pack_format: 18, supported_formats: { min_inclusive: 18, max_inclusive: 34 } },
       false,
     ],
-    ['one number', { resource: 46 }, { pack_format: 15, supported_formats: 46 }, true],
+    ['one number', { resource: 46 }, { pack_format: 46, supported_formats: 46 }, true],
+    // A range that leaves the pack's own number out is not read. The game says so in
+    // its log and goes by the number: Dungeons Crit Sound, 1.8 million downloads.
+    [
+      'its number, with a range beside it that stops before',
+      { resource: 46 },
+      { pack_format: 46, supported_formats: [42, 43] },
+      true,
+    ],
+    [
+      'its number, with a range beside it that would fit',
+      { resource: 46 },
+      { pack_format: 84, supported_formats: [34, 64] },
+      false,
+    ],
     // 1.20.1 and before read `pack_format` and nothing else.
     [
       'a range nobody reads yet',
@@ -138,6 +152,67 @@ describe('a resource pack made for another version', () => {
       'the older form to a newer game',
       { resource_major: 69, resource_minor: 0 },
       { pack_format: 46, supported_formats: [34, 63] },
+      false,
+    ],
+    // Since 1.21.9 a pack has to agree with itself, or it counts as made for nothing.
+    [
+      'all four fields, up to the last one older games read',
+      { resource_major: 69, resource_minor: 0 },
+      { pack_format: 34, supported_formats: [34, 64], min_format: 34, max_format: 69 },
+      true,
+    ],
+    [
+      'all four fields, with one end for both forms',
+      { resource_major: 69, resource_minor: 0 },
+      { pack_format: 34, supported_formats: [34, 69], min_format: 34, max_format: 69 },
+      true,
+    ],
+    [
+      'four fields that end in different places',
+      { resource_major: 69, resource_minor: 0 },
+      { pack_format: 34, supported_formats: [34, 63], min_format: 34, max_format: 69 },
+      false,
+    ],
+    [
+      'four fields that start in different places',
+      { resource_major: 69, resource_minor: 0 },
+      { pack_format: 34, supported_formats: [18, 64], min_format: 34, max_format: 69 },
+      false,
+    ],
+    [
+      'both ends without what older games read',
+      { resource_major: 69, resource_minor: 0 },
+      { pack_format: 34, min_format: 34, max_format: 69 },
+      false,
+    ],
+    [
+      'four fields and a number too low for a range',
+      { resource_major: 69, resource_minor: 0 },
+      { pack_format: 9, supported_formats: [9, 64], min_format: 9, max_format: 69 },
+      false,
+    ],
+    [
+      'a newer number by itself',
+      { resource_major: 69, resource_minor: 0 },
+      { pack_format: 69 },
+      false,
+    ],
+    [
+      'both ends and a number between them',
+      { resource_major: 69, resource_minor: 0 },
+      { pack_format: 69, min_format: 65, max_format: 69 },
+      true,
+    ],
+    [
+      'both ends and a number before them',
+      { resource_major: 69, resource_minor: 0 },
+      { pack_format: 64, min_format: 65, max_format: 69 },
+      false,
+    ],
+    [
+      'both ends and the field older games read',
+      { resource_major: 69, resource_minor: 0 },
+      { supported_formats: [65, 69], min_format: 65, max_format: 69 },
       false,
     ],
   ])('is told by %s', async (_how, game, pack, fits) => {
