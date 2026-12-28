@@ -123,7 +123,13 @@ async function walk(root: string, rel: string, into: Item[]): Promise<void> {
   }
 }
 
-/** The launcher's entries at the top of `root`, by name. */
+/**
+ * The launcher's entries at the top of `root`, by name, the log last.
+ *
+ * Last, because the launcher goes on writing it while the rest is carried: a
+ * line written after the log had gone made a new one at the old place, and then
+ * a move that failed could not put the old one back.
+ */
 async function movableEntries(root: string): Promise<string[]> {
   let names: string[];
   try {
@@ -131,7 +137,11 @@ async function movableEntries(root: string): Promise<string[]> {
   } catch {
     return [];
   }
-  return names.filter(isMovable).sort();
+  const entries = names.filter(isMovable).sort();
+  return [
+    ...entries.filter((name) => name !== DIR_LOGS),
+    ...entries.filter((name) => name === DIR_LOGS),
+  ];
 }
 
 async function inventory(root: string, entries: string[]): Promise<Item[]> {
@@ -634,10 +644,14 @@ async function move(
     }
 
     // What arrived is compared with what was sent before anything depends on
-    // it: a copy that came up short must not become the data.
-    const arrived = await inventory(target, copied);
+    // it: a copy that came up short must not become the data. The log is not
+    // asked about. The launcher writes it while this runs, not least to say that
+    // something could not be renamed, so its copy is longer than what was noted
+    // before the move began.
+    const compared = copied.filter((entry) => entry !== DIR_LOGS);
+    const arrived = await inventory(target, compared);
     const sent = items.filter((item) =>
-      copied.some((entry) => item.rel === entry || item.rel.startsWith(`${entry}${path.sep}`)),
+      compared.some((entry) => item.rel === entry || item.rel.startsWith(`${entry}${path.sep}`)),
     );
     if (arrived.length !== sent.length || totalSize(arrived) !== totalSize(sent)) {
       throw new Error(
