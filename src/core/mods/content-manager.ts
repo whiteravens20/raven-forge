@@ -153,7 +153,7 @@ export async function installContent(
       // The build this one replaces, unless it goes by the same file name — in
       // which case that name is the file that has just arrived, and deleting
       // "the old one" used to delete it.
-      if (items[idx].fileName !== installed.fileName) {
+      if (!isSameModFile(items[idx].fileName, installed.fileName)) {
         await fs.rm(path.join(dir, items[idx].fileName), { force: true });
       }
       items[idx] = installed;
@@ -344,7 +344,7 @@ export async function syncContentFromManifest(
 
   const existing = await readIndex(kind, profileId);
   const fromManifest: InstalledMod[] = [];
-  /** Files of entries that now go by another file name — the builds they replaced. */
+  /** The files its entries had before this sync, under whatever name. */
   const replaced: string[] = [];
 
   for (const entry of entries) {
@@ -391,7 +391,7 @@ export async function syncContentFromManifest(
     }
 
     const dest = path.join(dir, fileName);
-    if (previous && previous.fileName !== fileName) replaced.push(previous.fileName);
+    if (previous) replaced.push(previous.fileName);
 
     // One answer to "what should this file hash to", for looking at the copy
     // on disk and for checking what arrives. The two used to disagree: the copy
@@ -435,15 +435,17 @@ export async function syncContentFromManifest(
   // with it. The mods path has always done this; here the old zip stayed in the
   // folder beside the new one, listed nowhere, until somebody found it. Only
   // once everything has arrived, and never a file another entry now goes by.
-  const inUse = new Set(fromManifest.map((item) => item.fileName));
-  for (const fileName of replaced) {
-    if (!inUse.has(fileName)) await fs.rm(path.join(dir, fileName), { force: true });
-  }
+  const dropUnused = async (fileName: string) => {
+    if (fromManifest.some((item) => isSameModFile(item.fileName, fileName))) return;
+    await fs.rm(path.join(dir, fileName), { force: true });
+  };
+  for (const fileName of replaced) await dropUnused(fileName);
 
-  // Drop manifest-managed items the manifest dropped.
+  // Drop manifest-managed items the manifest dropped. The entry, that is: a pack
+  // that gives one a new id and keeps its file has just had that file fetched.
   const keptIds = new Set(fromManifest.map((item) => item.id));
   for (const stale of existing.filter((i) => i.fromManifest && !keptIds.has(i.id))) {
-    await fs.rm(path.join(dir, stale.fileName), { force: true });
+    await dropUnused(stale.fileName);
     log.info(`Removed orphaned ${kind.slice(0, -1)} ${stale.name} from profile ${profileId}`);
   }
 
