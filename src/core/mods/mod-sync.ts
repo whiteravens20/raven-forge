@@ -1198,6 +1198,10 @@ export async function installResolvedMod(
  * fail to install — it installs perfectly and then takes the game down during
  * startup, which is the single most common way a working profile stops working.
  * Their names come back so the UI can say what arrived unasked.
+ *
+ * They go in first. A library that nothing uses yet does no harm, and when one
+ * does not arrive the profile is as it was, which is what "could not install"
+ * says. With the mod in first, it was there all the same, without its library.
  */
 export async function installModFromSearch(
   profileId: string,
@@ -1205,12 +1209,13 @@ export async function installModFromSearch(
   versionId?: string,
 ): Promise<ModInstallResult> {
   const version = await resolveInstallVersion(profileId, mod, versionId);
+  const dependencies = await installRequiredDependencies(profileId, version);
   await installResolvedMod(
     profileId,
     { id: mod.id, name: mod.name, source: 'modrinth' },
     downloadFor(version),
   );
-  return { dependencies: await installRequiredDependencies(profileId, version) };
+  return { dependencies };
 }
 
 /**

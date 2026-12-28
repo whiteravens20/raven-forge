@@ -106,7 +106,10 @@ export async function getShaderLoaderState(
   return { status: 'choose', options };
 }
 
-/** Install one chosen shader loader, and whatever it cannot run without. */
+/**
+ * Install one chosen shader loader, and whatever it cannot run without — that
+ * first, for the reason `installModFromSearch` gives.
+ */
 export async function installShaderLoader(
   profileId: string,
   projectId: string,
@@ -122,8 +125,12 @@ export async function installShaderLoader(
   if (!newest) return { status: 'no-build', mcVersion, modLoader };
 
   log.info(`Installing shader loader ${candidate.name} for profile ${profileId}`);
-  await installModrinthVersion(profileId, candidate.id, candidate.name, newest);
   const dependencies = await installRequiredDependencies(profileId, newest);
+  const off = (await getInstalledMods(profileId)).find(
+    (mod) => !mod.enabled && isProject(mod, candidate.id),
+  );
+  if (off) await toggleModEnabled(profileId, off.id, true);
+  else await installModrinthVersion(profileId, candidate.id, candidate.name, newest);
 
   return { status: 'installed', name: candidate.name, dependencies };
 }
