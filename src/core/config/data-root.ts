@@ -119,8 +119,12 @@ function readPointer(): string | null {
       fs.renameSync(next, file);
     } catch {
       // Read-only home, or a full disk: it still reads, and the next start tries
-      // again.
-      fs.rmSync(next, { force: true });
+      // again. Whatever keeps the new one from its name can keep it from going, too.
+      try {
+        fs.rmSync(next, { force: true });
+      } catch {
+        // The next start writes over it.
+      }
     }
   }
   return path.resolve(dir);
