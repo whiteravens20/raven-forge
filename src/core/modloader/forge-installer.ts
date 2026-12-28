@@ -377,6 +377,9 @@ const MAVEN_CHECKSUMS: Array<{ ext: string; algorithm: HashAlgorithm }> = [
   { ext: '.sha1', algorithm: 'sha1' },
 ];
 
+/** The answers that say a file is not there. No other one does. */
+const NOT_THERE = new Set([404, 410]);
+
 /**
  * The published checksum for a Maven artifact, if the repository has one.
  *
@@ -389,7 +392,9 @@ const MAVEN_CHECKSUMS: Array<{ ext: string; algorithm: HashAlgorithm }> = [
  * Null means the repository was asked and said no. A request that got no
  * answer is thrown instead: it used to be swallowed here, so being offline read
  * as "publishes no checksum" and the player was told to switch verification
- * off.
+ * off. A repository that is overloaded or broken has not said no either. For the
+ * minutes that lasts it is asked again later, and not taken at a word it never
+ * gave — with verification off, that ran an installer nobody had checked.
  */
 async function mavenChecksum(url: string, signal?: AbortSignal): Promise<HashedEntry | null> {
   for (const { ext, algorithm } of MAVEN_CHECKSUMS) {
@@ -403,7 +408,13 @@ async function mavenChecksum(url: string, signal?: AbortSignal): Promise<HashedE
         cause: err,
       });
     }
-    if (!res.ok) continue;
+    if (NOT_THERE.has(res.status)) continue;
+    if (!res.ok) {
+      throw new Error(
+        `${new URL(url).host} answered ${res.status} when asked how to check the installer. ` +
+          'That usually passes: try again in a few minutes.',
+      );
+    }
     // The file is the hex digest, sometimes followed by the filename.
     const value = (await res.text()).trim().split(/\s+/)[0]?.toLowerCase();
     if (value && /^[0-9a-f]{32,128}$/.test(value)) return { [algorithm]: value };
@@ -437,7 +448,7 @@ async function forgeBuildOnList(given: string, mcVersion: string): Promise<strin
 async function isPublished(url: string, signal?: AbortSignal): Promise<boolean> {
   try {
     const res = await fetch(url, { method: 'HEAD', signal: withTimeout(signal, 15_000) });
-    return res.status !== 404;
+    return !NOT_THERE.has(res.status);
   } catch {
     // No answer is not a "no": let the download itself say what is wrong.
     return true;
