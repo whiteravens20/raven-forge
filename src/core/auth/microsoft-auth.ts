@@ -125,6 +125,12 @@ async function getMsAuthCode(): Promise<{ code: string; verifier: string }> {
 
       const parsed = new URL(url);
       const error = parsed.searchParams.get('error');
+      // "Cancel" on Microsoft's page, which is no more a failure than closing the
+      // window is.
+      if (error === 'access_denied') {
+        settle(() => reject(new CancelledError('Sign-in')));
+        return;
+      }
       if (error) {
         settle(() =>
           reject(
