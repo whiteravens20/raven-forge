@@ -294,6 +294,35 @@ export async function addContentFromFile(
 }
 
 /**
+ * The list as it is after a sync: what the manifest ships now, in the order the
+ * list had.
+ *
+ * That order is the player's. The top of it wins, there are arrows to move an
+ * entry with, and a sync comes before every launch of a profile that follows a
+ * pack: written anew each time, the pack's entries first, the list forgot the
+ * player's order whenever they pressed Play.
+ *
+ * An entry that was not on the list goes where its author has it, right above the
+ * one that follows it in the manifest or below the one before it. With neither of
+ * them there it goes on top, as everything does when a pack arrives.
+ */
+function inTheOrderKept(items: InstalledMod[], fromManifest: InstalledMod[]): InstalledMod[] {
+  const shipped = new Map(fromManifest.map((item) => [item.id, item]));
+  const order = items.flatMap((item) => {
+    const now = shipped.get(item.id);
+    if (now) return [now];
+    return item.fromManifest ? [] : [item];
+  });
+  for (let i = fromManifest.length - 1; i >= 0; i--) {
+    if (order.includes(fromManifest[i])) continue;
+    const below = order.indexOf(fromManifest[i + 1]);
+    const above = order.indexOf(fromManifest[i - 1]);
+    order.splice(below >= 0 ? below : above + 1, 0, fromManifest[i]);
+  }
+  return order;
+}
+
+/**
  * Reconcile a profile's shaders / resource packs against a server manifest.
  *
  * Entries already present with a matching hash are left alone. Items
@@ -423,8 +452,7 @@ export async function syncContentFromManifest(
   // function's to replace, and a pack installed by hand in the meantime belongs
   // to the other half.
   await mutateIndex(kind, profileId, (items) => {
-    const stillUserInstalled = items.filter((item) => !item.fromManifest);
-    items.splice(0, items.length, ...fromManifest, ...stillUserInstalled);
+    items.splice(0, items.length, ...inTheOrderKept(items, fromManifest));
   });
   if (kind === 'resourcepacks') await syncResourcePackSelection(profileId);
   return fromManifest.length;
