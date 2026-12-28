@@ -9,6 +9,7 @@ interface Entry {
   projectId?: string;
   url?: string;
   fileName?: string;
+  version?: string;
   sha512?: string;
   sha256?: string;
   sha1?: string;
@@ -40,8 +41,8 @@ function withIdsOfTheirOwn<T extends Entry>(entries: T[]): T[] {
   return entries.flatMap((entry) => {
     let { id } = entry;
     if (taken.has(id)) {
-      const mark = entry.sha512 ?? entry.sha256 ?? entry.sha1 ?? entry.fileName ?? entry.url ?? '';
-      id = `${entry.id}-${mark.slice(0, 12)}`;
+      const mark = entry.sha512 ?? entry.sha256 ?? entry.sha1 ?? entry.fileName ?? entry.url;
+      id = `${entry.id}-${(mark ?? entry.version ?? '').slice(0, 12)}`;
       if (taken.has(id)) return [];
     }
     taken.add(id);

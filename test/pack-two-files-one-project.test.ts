@@ -5,7 +5,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { withDistinctEntries } from '../src/core/mods/manifest-entries';
 import type { MrpackContents } from '../src/core/packs/mrpack';
+import type { ModManifest } from '../src/shared/manifest-schema';
 import type { Profile } from '../src/shared/ipc-types';
 
 /**
@@ -138,5 +140,17 @@ describe('a profile made before the two files had ids of their own', () => {
     const mods = await getInstalledMods('p1');
     expect(new Set(mods.map((mod) => mod.id)).size).toBe(2);
     expect(await jars()).toEqual([OLDER, NEWER]);
+  });
+});
+
+describe('entries that only their version tells apart', () => {
+  it('all stay, each under an id of its own', () => {
+    const mods = ['1.0', '1.1', '1.2'].map((version) => ({ id: 'lib', name: 'Lib', version }));
+    const manifest = { mods, resourcePacks: [], shaders: [], configFiles: [] };
+
+    const told = withDistinctEntries(manifest as unknown as ModManifest).mods;
+
+    expect(told.map((mod) => mod.version)).toEqual(['1.0', '1.1', '1.2']);
+    expect(new Set(told.map((mod) => mod.id)).size).toBe(3);
   });
 });
