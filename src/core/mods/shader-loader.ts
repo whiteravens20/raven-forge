@@ -4,7 +4,12 @@ import { log } from '../../main/logger';
 import { acceptedLoaders } from '../../shared/constants';
 import { isProject } from '../../shared/mod-identity';
 import { getModVersions, getProjectTitle, type ModrinthVersion } from './modrinth-api';
-import { getInstalledMods, installModrinthVersion, installRequiredDependencies } from './mod-sync';
+import {
+  getInstalledMods,
+  installModrinthVersion,
+  installRequiredDependencies,
+  toggleModEnabled,
+} from './mod-sync';
 import { requiredDependencies } from './compatibility';
 import type {
   ModLoaderType,
@@ -59,6 +64,9 @@ export function shaderLoaderCandidates(modLoader: ModLoaderType): ShaderLoaderPr
  * Iris gained NeoForge support partway through 1.21 and Oculus stopped at
  * 1.20.1, so any boundary hardcoded in this file would be wrong the moment
  * either project moves. An option that reaches the picker can be installed.
+ *
+ * One that is there and switched off draws no shaders, so it is offered like one
+ * that is not there. Choosing it switches it on.
  */
 export async function getShaderLoaderState(
   profileId: string,
@@ -69,7 +77,7 @@ export async function getShaderLoaderState(
   if (candidates.length === 0) return { status: 'unsupported' };
 
   const installed = await getInstalledMods(profileId);
-  const present = candidates.find((c) => installed.some((m) => isProject(m, c.id)));
+  const present = candidates.find((c) => installed.some((m) => m.enabled && isProject(m, c.id)));
   if (present) return { status: 'already-installed' };
 
   const options: ShaderLoaderOption[] = [];

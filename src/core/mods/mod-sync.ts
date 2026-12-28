@@ -1239,8 +1239,11 @@ export async function installModrinthVersion(
  * disagree: a `version_id` the publisher named is honoured when it fits this
  * Minecraft version, and the newest build that does fit is used when it does
  * not. A dependency with no usable build is logged and skipped — the
- * compatibility check reports that case before anything is downloaded, and
- * failing here would leave the mod itself installed and the profile half done.
+ * compatibility check reports that case before anything is downloaded, and the
+ * player has seen it there and gone on.
+ *
+ * One the profile has, switched off, is switched on. It is no use to the mod
+ * where it is, and a second copy of it would be none either.
  *
  * Returns the names it added, in order.
  */
@@ -1251,18 +1254,17 @@ export async function installRequiredDependencies(
   const profile = await getProfile(profileId);
   if (!profile) return [];
 
-  const { resolved, unresolved } = await resolveDependencies(
-    version,
-    profile,
-    await readLockFile(profileId),
-  );
+  const installed = await readLockFile(profileId);
+  const { resolved, unresolved } = await resolveDependencies(version, profile, installed);
   for (const name of unresolved) {
     log.warn(`Dependency ${name} has no build for MC ${profile.minecraftVersion}`);
   }
 
   const added: string[] = [];
   for (const dep of resolved) {
-    await installModrinthVersion(profileId, dep.projectId, dep.name, dep.version);
+    const off = installed.find((mod) => !mod.enabled && isProject(mod, dep.projectId));
+    if (off) await toggleModEnabled(profileId, off.id, true);
+    else await installModrinthVersion(profileId, dep.projectId, dep.name, dep.version);
     added.push(dep.name);
   }
   return added;
