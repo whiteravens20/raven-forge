@@ -654,6 +654,14 @@ async function runSync(profileId: string, supplied?: ModManifest): Promise<void>
   const signal = beginJob(profileId);
   const previousState = await readSyncState(profileId);
 
+  // Filled as the config files are gone through, and kept however the sync ends.
+  // The game starts after a sync that failed, too: a file that had been delivered
+  // and was not on record was delivered again at the next launch, over whatever
+  // the player had changed in it since, and at every launch after that for as
+  // long as some other file of the pack could not be fetched.
+  const appliedConfigs: Record<string, string> = {};
+  const deliveredSoFar = () => ({ ...previousState.appliedConfigs, ...appliedConfigs });
+
   try {
     const settings = await getSettings();
 
@@ -876,7 +884,6 @@ async function runSync(profileId: string, supplied?: ModManifest): Promise<void>
     );
 
     // Config overrides, resolved relative to the profile's .minecraft directory.
-    const appliedConfigs: Record<string, string> = {};
     let configsWritten = 0;
 
     for (const { config, gameDir, dest, write } of plannedConfigs) {
@@ -1036,12 +1043,13 @@ async function runSync(profileId: string, supplied?: ModManifest): Promise<void>
     // then started the game anyway, on whatever half of the update had landed.
     if (isCancellation(err)) {
       log.info(`Manifest sync cancelled for ${profile.name}`);
-      await writeSyncState(profileId, previousState);
+      await writeSyncState(profileId, { ...previousState, appliedConfigs: deliveredSoFar() });
       throw err;
     }
     const message = err instanceof Error ? err.message : String(err);
     await writeSyncState(profileId, {
       ...previousState,
+      appliedConfigs: deliveredSoFar(),
       status: 'error',
       errorMessage: message,
       noConnection: isConnectionFailure(err),
