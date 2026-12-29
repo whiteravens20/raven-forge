@@ -43,21 +43,21 @@ import {
   type CrashReportInput,
 } from '../diagnostics/crash-report';
 
-import type { LaunchOptions, GameLogLine, GameExitInfo, Profile } from '../../shared/ipc-types';
-import {
-  JOINS_BY_QUICK_PLAY,
-  customResolution,
-  quickPlayAddress,
-  resolveConditionalArgs,
-  splitArguments,
-  substituteVars,
-  takesQuickPlayMultiplayer,
-} from './launch-args';
+import type {
+  GameExitInfo,
+  GameLogLine,
+  GlobalSettings,
+  JavaInstallation,
+  LaunchOptions,
+  MinecraftAccount,
+  Profile,
+} from '../../shared/ipc-types';
+import { launchArguments, type GameFolders, type GameSession } from './launch-args';
 import { log4jConfigArgument } from './log4j-config';
 import { requiredJavaFor } from './java-requirement';
-import { isServerPort } from '../../shared/profile-draft';
 import { systemTool } from '../util/system-tool';
 import { applyProfileOptions, languageCodeFor } from './options-file';
+import type { VersionMeta } from './types';
 import { RefusedError } from '../util/refusal';
 import { errorText } from '../util/error-text';
 
@@ -195,27 +195,6 @@ function emitLogLine(profileId: string, rawLine: string): void {
   waiting.push(line);
   unsent.set(profileId, waiting);
   flushTimer ??= setTimeout(() => void flushLogLines(), LOG_FLUSH_MS);
-}
-
-// ── Argument building ──────────────────────────────────────
-
-/**
- * Launcher features the version meta may gate arguments on. Anything absent
- * counts as false, which is what keeps unsupported modes switched off.
- *
- * Of quick play only the multiplayer half is ever on: it is how a version from
- * 1.20 on is told which server to join. The log file `--quickPlayPath` asks for
- * is something this launcher never reads, so it is never asked for.
- */
-function launchFeatures(profile: Profile, joinsByQuickPlay: boolean): Record<string, boolean> {
-  return {
-    is_demo_user: false,
-    has_custom_resolution: customResolution(profile.windowWidth, profile.windowHeight) !== null,
-    has_quick_plays_support: false,
-    is_quick_play_singleplayer: false,
-    [JOINS_BY_QUICK_PLAY]: joinsByQuickPlay,
-    is_quick_play_realms: false,
-  };
 }
 
 // ── Game launcher ──────────────────────────────────────────
@@ -360,21 +339,8 @@ interface LaunchJob {
   signal?: AbortSignal;
 }
 
-/**
- * Run the prepare phase and spawn the game.
- *
- * Wrapped by `launchGame` so the job registration is torn down on every exit
- * path — a throw between `beginJob` and the spawn would otherwise leave a dead
- * controller behind, and the UI would keep offering to cancel nothing.
- */
-async function runLaunch(options: LaunchOptions, job: LaunchJob): Promise<void> {
-  const stored = await getProfile(options.profileId);
-  if (!stored) throw new Error(`Profile ${options.profileId} not found`);
-
-  assertRamFits(stored);
-
-  // Asked first. It used to be found out after the loader, the Java runtime and
-  // every asset had been fetched — minutes of downloading to be told to sign in.
+/** The account the game is started for, or a refusal to start it for nobody. */
+async function activeAccount(): Promise<MinecraftAccount> {
   const authState = await getAuthState();
   const account = authState.accounts.find((a) => a.id === authState.activeAccountId);
   if (!account) {
@@ -383,39 +349,78 @@ async function runLaunch(options: LaunchOptions, job: LaunchJob): Promise<void> 
       'No active account — please log in first',
     );
   }
+  return account;
+}
 
-  log.info(`Launching game for profile: ${stored.name} (MC ${stored.minecraftVersion})`);
+/**
+ * Bring a profile that follows a pack up to the pack before it starts.
+ *
+ * Nothing else in a launch touches mods — the loader, Java, the client jar and
+ * the assets are all it used to ensure — so a player who never pressed Sync
+ * would join a server running a mod list that server stopped running.
+ */
+async function syncBeforeLaunch(profile: Profile): Promise<void> {
+  try {
+    await syncManifest(profile.id);
+  } catch (err) {
+    // Cancelling is the player's own decision — do not then launch anyway.
+    if (isCancellation(err)) throw err;
+    // Anything else means the sync did not finish — the pack unreachable with
+    // nothing cached, a file that failed its hash. Starting with what is
+    // installed beats refusing to start, and the log says why.
+    log.warn(`Could not sync ${profile.name} before launch: ${errorText(err)}`);
+  }
+}
 
-  // A profile that follows a pack is brought up to the pack before it starts.
-  // Nothing else in this path touches mods — the loader, Java, the client jar
-  // and the assets are all it used to ensure — so a player who never pressed
-  // Sync would join a server running a mod list that server stopped running.
-  //
-  // Before beginJob, not after: syncManifest starts a job of its own for this
-  // profile, and beginJob aborts whatever it finds registered. Doing it the
-  // other way round would have the sync cancel the launch that asked for it.
-  if (stored.manifestUrl) {
+/**
+ * Ensure the profile's mod loader is installed before the launch meta is
+ * resolved — the loader profile JSON is what supplies mainClass and the mod
+ * loader's own libraries.
+ */
+async function ensureLoader(
+  profile: Profile,
+  { signal, thorough }: GameFileOptions,
+): Promise<void> {
+  const { modLoader, modLoaderVersion, minecraftVersion } = profile;
+  if (modLoader === 'vanilla' || !modLoaderVersion) return;
+
+  const install = (repair: boolean) =>
+    installLoader(modLoader, modLoaderVersion, minecraftVersion, {
+      signal,
+      javaPath: profile.customJavaPath,
+      repair,
+    });
+
+  if (!(await isLoaderInstalled(modLoader, modLoaderVersion, minecraftVersion))) {
+    log.info(`Loader ${modLoader} ${modLoaderVersion} missing — installing...`);
+    await install(false);
+  } else if (thorough && (modLoader === 'forge' || modLoader === 'neoforge')) {
+    // The game files are read back by what a version profile lists. A Forge or
+    // NeoForge installer leaves a good deal more than that — the patched
+    // client and what it was made from, on most versions — and only the
+    // installer can say whether those are still right, so it is asked.
     try {
-      await syncManifest(stored.id);
+      await install(true);
     } catch (err) {
-      // Cancelling is the player's own decision — do not then launch anyway.
       if (isCancellation(err)) throw err;
-      // Anything else means the sync did not finish — the pack unreachable with
-      // nothing cached, a file that failed its hash. Starting with what is
-      // installed beats refusing to start, and the log says why.
-      log.warn(`Could not sync ${stored.name} before launch: ${errorText(err)}`);
+      // Not a reason to refuse the launch: the installer may simply be out of
+      // reach, and a loader that was fine starts without it.
+      log.warn(`Could not check the ${loaderLabel(modLoader)} install again: ${errorText(err)}`);
     }
   }
+}
 
-  // Read again, after the sync: a pack can move the profile to a newer loader
-  // build, and the launch has to install and start that one.
-  const profile = await withLoaderVersion((await getProfile(stored.id)) ?? stored);
+/** A game with everything it is started from in its place. */
+interface PreparedGame {
+  folders: GameFolders;
+  meta: VersionMeta;
+  java: JavaInstallation;
+  classpath: string[];
+  gameAssets: string;
+}
 
-  // Everything from here to spawn is cancellable: it can run for minutes and
-  // the user has no other way out short of killing the launcher.
-  const signal = beginJob(profile.id);
-  job.signal = signal;
-
+/** Fetch or check everything the game is started from. It can run for minutes. */
+async function prepareGame(profile: Profile, signal: AbortSignal): Promise<PreparedGame> {
   // Resolve paths
   const gameDir = paths.profileGameDir(profile.id);
   const versionsDir = path.join(paths.cacheDir, 'versions');
@@ -436,37 +441,7 @@ async function runLaunch(options: LaunchOptions, job: LaunchJob): Promise<void> 
   const files: GameFileOptions = { signal, thorough: await exists(recheck) };
   if (files.thorough) log.info(`${profile.name} crashed last time — checking every game file`);
 
-  // Ensure the profile's mod loader is installed before we resolve the launch
-  // meta — the loader profile JSON is what supplies mainClass and the mod
-  // loader's own libraries.
-  if (profile.modLoader !== 'vanilla' && profile.modLoaderVersion) {
-    const { modLoader, modLoaderVersion, minecraftVersion } = profile;
-    const install = (repair: boolean) =>
-      installLoader(modLoader, modLoaderVersion, minecraftVersion, {
-        signal,
-        javaPath: profile.customJavaPath,
-        repair,
-      });
-
-    if (!(await isLoaderInstalled(modLoader, modLoaderVersion, minecraftVersion))) {
-      log.info(`Loader ${modLoader} ${modLoaderVersion} missing — installing...`);
-      await install(false);
-    } else if (files.thorough && (modLoader === 'forge' || modLoader === 'neoforge')) {
-      // The check below reads back what a version profile lists. A Forge or
-      // NeoForge installer leaves a good deal more than that — the patched
-      // client and what it was made from, on most versions — and only the
-      // installer can say whether those are still right, so it is asked.
-      try {
-        await install(true);
-      } catch (err) {
-        if (isCancellation(err)) throw err;
-        // Not a reason to refuse the launch: the installer may simply be out of
-        // reach, and a loader that was fine starts without it.
-        log.warn(`Could not check the ${loaderLabel(modLoader)} install again: ${errorText(err)}`);
-      }
-    }
-  }
-
+  await ensureLoader(profile, files);
   const meta = await resolveLaunchMeta(
     profile.modLoader,
     profile.modLoaderVersion,
@@ -498,24 +473,33 @@ async function runLaunch(options: LaunchOptions, job: LaunchJob): Promise<void> 
   throwIfCancelled(signal, 'Launch');
   if (files.thorough) await fs.rm(recheck, { force: true });
 
-  // Build classpath
-  const cpSep = process.platform === 'win32' ? ';' : ':';
-  const classpath = [...libClasspath, clientJar].join(cpSep);
+  return {
+    folders: { gameDir, assetsDir, librariesDir, nativesDir },
+    meta,
+    java,
+    classpath: [...libClasspath, clientJar],
+    gameAssets,
+  };
+}
 
-  // Offline is a per-launch decision with a global default. `undefined` means
-  // "use the setting"; an explicit `false` is a deliberate "go online this
-  // once" and must not be collapsed into the same thing.
-  const settings = await getSettings();
-  const offline = options.offlineMode ?? settings.offlineMode;
-
-  // Online play needs the real Minecraft session token, refreshed if it is at
-  // or near expiry. Offline accounts — and any account launched offline — use
-  // the sentinel the game accepts for singleplayer/LAN.
+/**
+ * Who the game is started as.
+ *
+ * Online play needs the real Minecraft session token, refreshed if it is at or
+ * near expiry. Offline accounts — and any account launched offline — use the
+ * sentinel the game accepts for singleplayer/LAN.
+ */
+async function openSession(
+  account: MinecraftAccount,
+  profile: Profile,
+  offline: boolean,
+  signal: AbortSignal,
+): Promise<GameSession> {
   let accessToken = '0';
-  // Who the game is started as. The account was read when Play was pressed; a
-  // token that had run out is got by signing in again, and that brings back the
-  // name the profile has now. Started under the one it had then, with a token
-  // for the other, the game is turned away by every online server.
+  // The account was read when Play was pressed; a token that had run out is got
+  // by signing in again, and that brings back the name the profile has now.
+  // Started under the one it had then, with a token for the other, the game is
+  // turned away by every online server.
   let player = account;
   if (account.type === 'microsoft' && !offline) {
     accessToken = await getMinecraftAccessToken(account.id);
@@ -525,135 +509,16 @@ async function runLaunch(options: LaunchOptions, job: LaunchJob): Promise<void> 
   } else if (offline && account.type === 'microsoft') {
     log.info(`Offline launch for ${profile.name} — not contacting the auth servers.`);
   }
-  const { username, uuid } = player;
-
-  // Build arguments
-  const resolution = customResolution(profile.windowWidth, profile.windowHeight);
-  // The server a quick connect joins, and which of the two ways this version
-  // is told about it. The address is taken without the blanks it may have been
-  // pasted with, which the game would look up as part of the name; and a port
-  // only when it is one, since the profile list is read back without the
-  // editor's say and both ways of telling the game hand it on as it stands.
-  const server = (options.quickConnect && profile.serverIp?.trim()) || null;
-  const serverPort =
-    profile.serverPort !== undefined && isServerPort(profile.serverPort)
-      ? profile.serverPort
-      : undefined;
-  const joinsByQuickPlay = server !== null && takesQuickPlayMultiplayer(meta.arguments?.game);
-  const templateVars: Record<string, string> = {
-    auth_player_name: username,
-    // The Minecraft version, not the merged profile id. Forge and NeoForge
-    // build `-DignoreList=client-extra,${version_name}.jar` out of this to keep
-    // the *vanilla* jar off the module path, and that jar is named after the
-    // Minecraft version. Using the profile id here launches a modded instance
-    // that loads the unpatched client alongside the patched one.
-    version_name: profile.minecraftVersion,
-    game_directory: gameDir,
-    assets_root: assetsDir,
-    assets_index_name: meta.assetIndex.id,
-    auth_uuid: uuid,
-    auth_access_token: accessToken,
-    // The three the versions up to 1.7.2 are started with. They take the token
-    // and the profile as one argument, find their assets by name in a folder of
-    // their own, and — up to 1.8.9 — expect a JSON object of account properties
-    // where an empty string is not one.
-    auth_session: accessToken === '0' ? '-' : `token:${accessToken}:${uuid}`,
-    game_assets: gameAssets,
-    user_properties: '{}',
-    clientid: '',
-    auth_xuid: '',
-    user_type: account.type === 'microsoft' ? 'msa' : 'legacy',
-    version_type: meta.type,
-    natives_directory: nativesDir,
-    launcher_name: 'raven-forge',
-    // The build's own version, not a literal that stops being true the first
-    // time package.json is bumped without this line.
-    launcher_version: app.getVersion(),
-    classpath: classpath,
-    // Forge and NeoForge assemble an absolute `--module-path` from these two.
-    // Leaving them out substitutes the empty string and the game dies with a
-    // module-resolution error that names none of this.
-    library_directory: librariesDir,
-    classpath_separator: cpSep,
-    // Resolution. The defaults are the game's own, and are what the feature
-    // gate above leaves unused: with no custom size these variables are never
-    // substituted into anything.
-    resolution_width: String(resolution?.width ?? 854),
-    resolution_height: String(resolution?.height ?? 480),
-    // Likewise unused unless the feature is on, which it is only with a server.
-    quickPlayMultiplayer: server === null ? '' : quickPlayAddress(server, serverPort),
+  return {
+    username: player.username,
+    uuid: player.uuid,
+    accountType: account.type,
+    accessToken,
   };
+}
 
-  const features = launchFeatures(profile, joinsByQuickPlay);
-
-  // JVM args
-  const jvmArgs: string[] = [
-    `-Xmx${profile.allocatedRamMb}M`,
-    `-Xms${Math.min(profile.allocatedRamMb, 512)}M`,
-    `-Djava.library.path=${nativesDir}`,
-    '-Dminecraft.launcher.brand=raven-forge',
-  ];
-
-  // Ahead of the version's own arguments and the profile's, because the last
-  // `-D` for a property is the one the JVM keeps: a loader or a player that
-  // names a logging configuration of their own still gets it.
-  const log4jConfig = await log4jConfigArgument(path.join(paths.cacheDir, 'log4j'), meta.libraries);
-  if (log4jConfig) jvmArgs.push(log4jConfig);
-
-  // Forge's first builds on its own bootstrap — both there are for 1.20.3, and
-  // the first for 1.20.4 — look for the libraries in a `libraries` folder under
-  // wherever they were started, unless this says otherwise. Mojang's launcher
-  // starts the game in the folder that has one; here the game is started in the
-  // profile's own, and those builds stopped on "Library directory: `libraries`
-  // does not exist". Every other Forge profile sets the property itself, to the
-  // same place, and being later on the line that is the one that counts.
-  if (profile.modLoader === 'forge') jvmArgs.push(`-DlibraryDirectory=${librariesDir}`);
-
-  if (meta.arguments?.jvm) {
-    const resolved = resolveConditionalArgs(meta.arguments.jvm, features);
-    jvmArgs.push(...substituteVars(resolved, templateVars));
-  } else {
-    // Legacy fallback
-    jvmArgs.push('-cp', classpath);
-  }
-
-  // Custom JVM args from profile
-  if (profile.javaArgs) {
-    jvmArgs.push(...splitArguments(profile.javaArgs));
-  }
-
-  // Main class
-  jvmArgs.push(meta.mainClass);
-
-  // Game args
-  const gameArgs: string[] = [];
-  if (meta.arguments?.game) {
-    const resolved = resolveConditionalArgs(meta.arguments.game, features);
-    gameArgs.push(...substituteVars(resolved, templateVars));
-  } else if (meta.minecraftArguments) {
-    // Legacy format
-    gameArgs.push(...substituteVars(meta.minecraftArguments.split(/\s+/), templateVars));
-    // The pre-1.13 argument string has no conditional section, so nothing in it
-    // ever carried the resolution — the feature flag above reaches modern
-    // metas only. Without this the setting silently does nothing on the older
-    // versions, which are exactly the ones people run in a small window.
-    if (resolution) {
-      gameArgs.push('--width', String(resolution.width), '--height', String(resolution.height));
-    }
-  }
-
-  // Quick connect on a version from before 1.20. A later one was told above,
-  // by the argument it lists for it, and would take these two without a word
-  // and join nothing.
-  if (server !== null && !joinsByQuickPlay) {
-    gameArgs.push('--server', server);
-    if (serverPort !== undefined) {
-      gameArgs.push('--port', String(serverPort));
-    }
-  }
-
-  const finalArgs = [...jvmArgs, ...gameArgs];
-
+/** Write what the profile says about the game into the game's own options. */
+async function writeGameOptions(profile: Profile, gameDir: string): Promise<void> {
   // Stated in options.txt rather than passed as `--fullscreen`, because that
   // argument has no opposite. See `applyProfileOptions`.
   try {
@@ -672,6 +537,279 @@ async function runLaunch(options: LaunchOptions, job: LaunchJob): Promise<void> 
   } catch (err) {
     log.warn(`Could not name the resource packs for another version in ${profile.name}:`, err);
   }
+}
+
+/** A game that was started, and what is said about it when it ends. */
+interface StartedGame {
+  child: ChildProcess;
+  profile: Profile;
+  gameDir: string;
+  java: JavaInstallation;
+  session: GameSession;
+  offline: boolean;
+  startTime: number;
+  /** Whether the launcher was to close for it — see `afterGameWhenClosed`. */
+  closedForGame: boolean;
+}
+
+/**
+ * Both ways a game ends end the same way: with a file the player can attach to
+ * a bug report without first having to learn where the launcher keeps its logs.
+ */
+async function reportCrash(
+  { profile, gameDir, java, session, offline }: StartedGame,
+  ended: Pick<CrashReportInput, 'exitCode' | 'signal' | 'minecraftCrash' | 'spawnError'>,
+  playTimeMinutes: number,
+  logTail: string[],
+): Promise<string | undefined> {
+  return writeCrashReport({
+    profile,
+    ...ended,
+    playTimeMinutes,
+    logTail,
+    // Asked now and not before the start: only a game that went down needs it.
+    // Not being able to tell is no reason to go without the report.
+    loaderBuildOffered: profile.modLoaderVersion
+      ? await loaderBuildStarts(
+          profile.modLoader,
+          profile.modLoaderVersion,
+          profile.minecraftVersion,
+        ).catch(() => undefined)
+      : undefined,
+    gameDir,
+    java,
+    accountType: session.accountType,
+    offlineLaunch: offline,
+    // What must not reach the file. The token is a live credential; the other
+    // two are simply the player's, and neither helps anyone read a stack trace.
+    secrets: [session.accessToken, session.uuid, session.username],
+  });
+}
+
+/** Run last by both ways a game ends, once the session is on record. */
+function finishClosing(crashed: boolean): void {
+  const window = getMainWindow();
+  const next = afterGameWhenClosed({
+    crashed,
+    windowVisible: window?.isVisible() ?? false,
+    // Being got ready counts as much as running: quitting would stop that
+    // launch half-way through its downloads.
+    othersRunning: isLaunchInProgress(),
+  });
+  if (next === 'show') window?.show();
+  else if (next === 'quit') app.quit();
+}
+
+/** Say that the game is up, and put the launcher where its settings want it. */
+function announceStart({ profile, startTime }: StartedGame, settings: GlobalSettings): void {
+  // Never awaited: finding Discord's socket takes as long as it takes, and the
+  // game is already running. A failure in here cannot reach the launch path.
+  if (settings.discordRichPresence) {
+    void setGamePresence(profile.id, {
+      profileName: profile.name,
+      minecraftVersion: profile.minecraftVersion,
+      loader: loaderLabel(profile.modLoader),
+      startedAt: startTime,
+    });
+  }
+
+  const win = getMainWindow();
+
+  // Notify renderer game started
+  win?.webContents.send('game:started', profile.id);
+
+  // Apply launcher behavior from settings
+  switch (settings.launcherBehaviorOnLaunch) {
+    case 'close': {
+      win?.hide();
+      break;
+    }
+    case 'minimize': {
+      win?.minimize();
+      break;
+    }
+    case 'keep-open':
+    default:
+      break;
+  }
+}
+
+/**
+ * Pass on what the game prints.
+ *
+ * Read as lines, not as chunks. A pipe hands over whatever has arrived, so a
+ * chunk ends wherever it happens to — mid-line, and mid-character for anything
+ * outside ASCII. Splitting each chunk on its own made two lines out of one,
+ * the second without the level tag `detectLogLevel` reads, and turned the two
+ * halves of a split `ż` into replacement characters.
+ */
+function passOutputOn({ child, profile, session }: StartedGame): void {
+  const passOn = (stream: Readable | null, record: (text: string) => void) => {
+    if (!stream) return;
+    readline.createInterface({ input: stream, crlfDelay: Infinity }).on('line', (raw) => {
+      // Before anything holds on to it: the log, the ring buffer the console
+      // and the exit card read, and the renderer all get the line from here.
+      const line = redactTokens(withoutColourCodes(raw), session.accessToken);
+      if (!line) return;
+      record(`[MC:${profile.name}] ${line}`);
+      emitLogLine(profile.id, line);
+    });
+  };
+  passOn(child.stdout, (text) => log.info(text));
+  passOn(child.stderr, (text) => log.warn(text));
+}
+
+/** Judge how a game ended, put it on record, and tell the renderer. */
+async function gameEnded(
+  game: StartedGame,
+  code: number | null,
+  signal: NodeJS.Signals | null,
+): Promise<void> {
+  const { child, profile, gameDir, startTime, closedForGame } = game;
+  runningProcesses.delete(profile.id);
+  void clearGamePresence(profile.id);
+  const playTimeMinutes = Math.round((Date.now() - startTime) / 60000);
+  const failed = endedInFailure(code, signal, stopRequested.has(child));
+
+  // A non-zero exit is not yet a crash. Minecraft's shutdown watchdog halts
+  // the JVM when something — nearly always a mod's leaked non-daemon thread
+  // pool — keeps the process alive after the window is already gone, and
+  // that arrives here looking exactly like a crash while the player has
+  // simply finished playing. Their file says so, so read it before judging.
+  const minecraftCrash = failed ? await readMinecraftCrash(gameDir, startTime) : undefined;
+  const hungOnExit = isShutdownWatchdogCrash(minecraftCrash);
+  const crashed = failed && !hungOnExit;
+
+  // A crash that a bad file caused is found by reading the files back, and
+  // that is too slow to do at every launch — so it is asked for here.
+  if (crashed) await fs.writeFile(recheckMarker(profile.id), '').catch(() => undefined);
+
+  const logTail = crashed ? getLogTail(profile.id, 100) : undefined;
+  const exitInfo: GameExitInfo = {
+    profileId: profile.id,
+    exitCode: code ?? -1,
+    crashed,
+    logTail,
+    playTimeMinutes,
+    // Written before the buffer is cleared below, and before the renderer is
+    // told anything — the card offers the file, so it has to exist by then.
+    reportPath: crashed
+      ? await reportCrash(
+          game,
+          { exitCode: code ?? -1, signal, minecraftCrash },
+          playTimeMinutes,
+          logTail ?? [],
+        )
+      : undefined,
+  };
+
+  if (hungOnExit) {
+    log.warn(
+      `${profile.name} finished, but the JVM would not exit and Minecraft's shutdown ` +
+        `watchdog halted it (code ${code}). The session had already ended, so this is ` +
+        'not reported as a crash.',
+    );
+  }
+  log.info(
+    `Game exited for ${profile.name} with ${signal ? `signal ${signal}` : `code ${code}`} ` +
+      `(played ${playTimeMinutes} min)`,
+  );
+
+  // `lastPlayed` and total play time are both shown in the profile list and
+  // nothing was ever writing them. Persist before announcing the exit, so
+  // the renderer's refresh reads the updated numbers rather than racing it.
+  try {
+    await recordPlaySession(profile.id, playTimeMinutes);
+  } catch (err) {
+    log.warn(`Could not record play time for ${profile.name}:`, err);
+  }
+
+  // The console gets the game's last words before it is told the game is over.
+  await flushLogLines();
+  getMainWindow()?.webContents.send('game:exited', exitInfo);
+  clearBuffer(profile.id);
+  if (closedForGame) finishClosing(crashed);
+}
+
+/** The same for a process that could not be started, or that failed as one. */
+async function gameFailed(game: StartedGame, err: Error): Promise<void> {
+  const { profile, closedForGame } = game;
+  runningProcesses.delete(profile.id);
+  void clearGamePresence(profile.id);
+  log.error(`Game process error for ${profile.name}:`, err);
+  const logTail = getLogTail(profile.id, 100);
+  const exitInfo: GameExitInfo = {
+    profileId: profile.id,
+    exitCode: -1,
+    crashed: true,
+    logTail,
+    playTimeMinutes: 0,
+    // The process never ran, so there is no output and no crash file of the
+    // game's own — the error itself is the whole finding, and the report is
+    // where it says which Java it tried to start.
+    reportPath: await reportCrash(game, { exitCode: -1, spawnError: err.message }, 0, logTail),
+  };
+  getMainWindow()?.webContents.send('game:exited', exitInfo);
+  clearBuffer(profile.id);
+  if (closedForGame) finishClosing(true);
+}
+
+/**
+ * Run the prepare phase and spawn the game.
+ *
+ * Wrapped by `launchGame` so the job registration is torn down on every exit
+ * path — a throw between `beginJob` and the spawn would otherwise leave a dead
+ * controller behind, and the UI would keep offering to cancel nothing.
+ */
+async function runLaunch(options: LaunchOptions, job: LaunchJob): Promise<void> {
+  const stored = await getProfile(options.profileId);
+  if (!stored) throw new Error(`Profile ${options.profileId} not found`);
+
+  assertRamFits(stored);
+
+  // Asked first. It used to be found out after the loader, the Java runtime and
+  // every asset had been fetched — minutes of downloading to be told to sign in.
+  const account = await activeAccount();
+
+  log.info(`Launching game for profile: ${stored.name} (MC ${stored.minecraftVersion})`);
+
+  // Before beginJob, not after: syncManifest starts a job of its own for this
+  // profile, and beginJob aborts whatever it finds registered. Doing it the
+  // other way round would have the sync cancel the launch that asked for it.
+  if (stored.manifestUrl) await syncBeforeLaunch(stored);
+
+  // Read again, after the sync: a pack can move the profile to a newer loader
+  // build, and the launch has to install and start that one.
+  const profile = await withLoaderVersion((await getProfile(stored.id)) ?? stored);
+
+  // Everything from here to spawn is cancellable: it can run for minutes and
+  // the user has no other way out short of killing the launcher.
+  const signal = beginJob(profile.id);
+  job.signal = signal;
+
+  const { folders, meta, java, classpath, gameAssets } = await prepareGame(profile, signal);
+  const { gameDir } = folders;
+
+  // Offline is a per-launch decision with a global default. `undefined` means
+  // "use the setting"; an explicit `false` is a deliberate "go online this
+  // once" and must not be collapsed into the same thing.
+  const settings = await getSettings();
+  const offline = options.offlineMode ?? settings.offlineMode;
+  const session = await openSession(account, profile, offline, signal);
+
+  const finalArgs = launchArguments({
+    profile,
+    meta,
+    session,
+    folders,
+    classpath,
+    gameAssets,
+    quickConnect: options.quickConnect,
+    log4jConfig: await log4jConfigArgument(path.join(paths.cacheDir, 'log4j'), meta.libraries),
+    launcherVersion: app.getVersion(),
+  });
+
+  await writeGameOptions(profile, gameDir);
 
   const javaBinary = await windowlessJava(java.path);
   // The last look before there is a process. Nothing is waited for after it.
@@ -691,192 +829,20 @@ async function runLaunch(options: LaunchOptions, job: LaunchJob): Promise<void> 
   runningProcesses.set(profile.id, child);
   clearBuffer(profile.id);
 
-  const startTime = Date.now();
-
-  // Both ways out of here end the same way: with a file the player can attach to
-  // a bug report without first having to learn where the launcher keeps its logs.
-  const reportCrash = async (
-    ended: Pick<CrashReportInput, 'exitCode' | 'signal' | 'minecraftCrash' | 'spawnError'>,
-    playTimeMinutes: number,
-    logTail: string[],
-  ) =>
-    writeCrashReport({
-      profile,
-      ...ended,
-      playTimeMinutes,
-      logTail,
-      // Asked now and not before the start: only a game that went down needs it.
-      // Not being able to tell is no reason to go without the report.
-      loaderBuildOffered: profile.modLoaderVersion
-        ? await loaderBuildStarts(
-            profile.modLoader,
-            profile.modLoaderVersion,
-            profile.minecraftVersion,
-          ).catch(() => undefined)
-        : undefined,
-      gameDir,
-      java,
-      accountType: account.type,
-      offlineLaunch: offline,
-      // What must not reach the file. The token is a live credential; the other
-      // two are simply the player's, and neither helps anyone read a stack trace.
-      secrets: [accessToken, uuid, username],
-    });
-
-  // Never awaited: finding Discord's socket takes as long as it takes, and the
-  // game is already running. A failure in here cannot reach the launch path.
-  if (settings.discordRichPresence) {
-    void setGamePresence(profile.id, {
-      profileName: profile.name,
-      minecraftVersion: profile.minecraftVersion,
-      loader: loaderLabel(profile.modLoader),
-      startedAt: startTime,
-    });
-  }
-
-  const win = getMainWindow();
-
-  // Notify renderer game started
-  win?.webContents.send('game:started', profile.id);
-
-  // Apply launcher behavior from settings
-  const closedForGame = settings.launcherBehaviorOnLaunch === 'close';
-  /** Run last by both ways out below, once the session is on record. */
-  const finishClosing = (crashed: boolean) => {
-    const window = getMainWindow();
-    const next = afterGameWhenClosed({
-      crashed,
-      windowVisible: window?.isVisible() ?? false,
-      // Being got ready counts as much as running: quitting would stop that
-      // launch half-way through its downloads.
-      othersRunning: isLaunchInProgress(),
-    });
-    if (next === 'show') window?.show();
-    else if (next === 'quit') app.quit();
+  const game: StartedGame = {
+    child,
+    profile,
+    gameDir,
+    java,
+    session,
+    offline,
+    startTime: Date.now(),
+    closedForGame: settings.launcherBehaviorOnLaunch === 'close',
   };
-
-  switch (settings.launcherBehaviorOnLaunch) {
-    case 'close': {
-      win?.hide();
-      break;
-    }
-    case 'minimize': {
-      win?.minimize();
-      break;
-    }
-    case 'keep-open':
-    default:
-      break;
-  }
-
-  // Read as lines, not as chunks. A pipe hands over whatever has arrived, so a
-  // chunk ends wherever it happens to — mid-line, and mid-character for anything
-  // outside ASCII. Splitting each chunk on its own made two lines out of one,
-  // the second without the level tag `detectLogLevel` reads, and turned the two
-  // halves of a split `ż` into replacement characters.
-  const passOn = (stream: Readable | null, record: (text: string) => void) => {
-    if (!stream) return;
-    readline.createInterface({ input: stream, crlfDelay: Infinity }).on('line', (raw) => {
-      // Before anything holds on to it: the log, the ring buffer the console
-      // and the exit card read, and the renderer all get the line from here.
-      const line = redactTokens(withoutColourCodes(raw), accessToken);
-      if (!line) return;
-      record(`[MC:${profile.name}] ${line}`);
-      emitLogLine(profile.id, line);
-    });
-  };
-  passOn(child.stdout, (text) => log.info(text));
-  passOn(child.stderr, (text) => log.warn(text));
-
-  child.on('exit', (code, signal) => {
-    void (async () => {
-      runningProcesses.delete(profile.id);
-      void clearGamePresence(profile.id);
-      const playTimeMinutes = Math.round((Date.now() - startTime) / 60000);
-      const failed = endedInFailure(code, signal, stopRequested.has(child));
-
-      // A non-zero exit is not yet a crash. Minecraft's shutdown watchdog halts
-      // the JVM when something — nearly always a mod's leaked non-daemon thread
-      // pool — keeps the process alive after the window is already gone, and
-      // that arrives here looking exactly like a crash while the player has
-      // simply finished playing. Their file says so, so read it before judging.
-      const minecraftCrash = failed ? await readMinecraftCrash(gameDir, startTime) : undefined;
-      const hungOnExit = isShutdownWatchdogCrash(minecraftCrash);
-      const crashed = failed && !hungOnExit;
-
-      // A crash that a bad file caused is found by reading the files back, and
-      // that is too slow to do at every launch — so it is asked for here.
-      if (crashed) await fs.writeFile(recheckMarker(profile.id), '').catch(() => undefined);
-
-      const logTail = crashed ? getLogTail(profile.id, 100) : undefined;
-      const exitInfo: GameExitInfo = {
-        profileId: profile.id,
-        exitCode: code ?? -1,
-        crashed,
-        logTail,
-        playTimeMinutes,
-        // Written before the buffer is cleared below, and before the renderer is
-        // told anything — the card offers the file, so it has to exist by then.
-        reportPath: crashed
-          ? await reportCrash(
-              { exitCode: code ?? -1, signal, minecraftCrash },
-              playTimeMinutes,
-              logTail ?? [],
-            )
-          : undefined,
-      };
-
-      if (hungOnExit) {
-        log.warn(
-          `${profile.name} finished, but the JVM would not exit and Minecraft's shutdown ` +
-            `watchdog halted it (code ${code}). The session had already ended, so this is ` +
-            'not reported as a crash.',
-        );
-      }
-      log.info(
-        `Game exited for ${profile.name} with ${signal ? `signal ${signal}` : `code ${code}`} ` +
-          `(played ${playTimeMinutes} min)`,
-      );
-
-      // `lastPlayed` and total play time are both shown in the profile list and
-      // nothing was ever writing them. Persist before announcing the exit, so
-      // the renderer's refresh reads the updated numbers rather than racing it.
-      try {
-        await recordPlaySession(profile.id, playTimeMinutes);
-      } catch (err) {
-        log.warn(`Could not record play time for ${profile.name}:`, err);
-      }
-
-      // The console gets the game's last words before it is told the game is over.
-      await flushLogLines();
-      getMainWindow()?.webContents.send('game:exited', exitInfo);
-      clearBuffer(profile.id);
-      if (closedForGame) finishClosing(crashed);
-    })();
-  });
-
-  child.on('error', (err) => {
-    void (async () => {
-      runningProcesses.delete(profile.id);
-      void clearGamePresence(profile.id);
-      log.error(`Game process error for ${profile.name}:`, err);
-      const logTail = getLogTail(profile.id, 100);
-      const exitInfo: GameExitInfo = {
-        profileId: profile.id,
-        exitCode: -1,
-        crashed: true,
-        logTail,
-        playTimeMinutes: 0,
-        // The process never ran, so there is no output and no crash file of the
-        // game's own — the error itself is the whole finding, and the report is
-        // where it says which Java it tried to start.
-        reportPath: await reportCrash({ exitCode: -1, spawnError: err.message }, 0, logTail),
-      };
-      getMainWindow()?.webContents.send('game:exited', exitInfo);
-      clearBuffer(profile.id);
-      if (closedForGame) finishClosing(true);
-    })();
-  });
+  announceStart(game, settings);
+  passOutputOn(game);
+  child.on('exit', (code, signal) => void gameEnded(game, code, signal));
+  child.on('error', (err) => void gameFailed(game, err));
 }
 
 /** How long a JVM gets to shut down politely before it is killed outright. */

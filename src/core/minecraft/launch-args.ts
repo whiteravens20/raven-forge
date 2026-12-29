@@ -10,7 +10,9 @@
  */
 
 import { MAX_GAME_DIMENSION, MIN_GAME_HEIGHT, MIN_GAME_WIDTH } from '../../shared/constants';
-import type { ConditionalArg, Rule } from './types';
+import { isServerPort } from '../../shared/profile-draft';
+import type { MinecraftAccount, Profile } from '../../shared/ipc-types';
+import type { ConditionalArg, Rule, VersionMeta } from './types';
 
 /** A dimension the game could actually be given. */
 function usable(value: number | undefined, min: number): value is number {
@@ -204,4 +206,235 @@ export function splitArguments(line: string): string[] {
 
 export function substituteVars(args: string[], vars: Record<string, string>): string[] {
   return args.map((arg) => arg.replace(/\$\{(\w+)}/g, (_, key: string) => vars[key] ?? ''));
+}
+
+// ── The whole command line ─────────────────────────────────
+
+/** Who a game is started as. */
+export interface GameSession {
+  username: string;
+  uuid: string;
+  accountType: MinecraftAccount['type'];
+  /** The Minecraft session token, or the `0` the game accepts when it is played offline. */
+  accessToken: string;
+}
+
+/** Where a game finds its things. */
+export interface GameFolders {
+  gameDir: string;
+  assetsDir: string;
+  librariesDir: string;
+  nativesDir: string;
+}
+
+/** Everything a command line is made from. */
+export interface GameCommand {
+  profile: Profile;
+  meta: VersionMeta;
+  session: GameSession;
+  folders: GameFolders;
+  /** The libraries and the client jar, in the order they are searched. */
+  classpath: string[];
+  /** The folder the versions up to 1.7.2 find their assets in by name. */
+  gameAssets: string;
+  /** Whether the game joins the profile's server as it starts. */
+  quickConnect?: boolean;
+  /** The argument that points an old log4j at a safe configuration, where one is needed. */
+  log4jConfig?: string;
+  launcherVersion: string;
+}
+
+/** A server to join, with the port only where the profile names one. */
+export interface JoinedServer {
+  host: string;
+  port: number | undefined;
+}
+
+interface WindowSize {
+  width: number;
+  height: number;
+}
+
+/**
+ * The server a quick connect joins, or null when the launch joins none.
+ *
+ * The address is taken without the blanks it may have been pasted with, which
+ * the game would look up as part of the name; and a port only when it is one,
+ * since the profile list is read back without the editor's say and both ways of
+ * telling the game hand it on as it stands.
+ */
+export function serverToJoin(
+  profile: Profile,
+  quickConnect: boolean | undefined,
+): JoinedServer | null {
+  const host = quickConnect && profile.serverIp?.trim();
+  if (!host) return null;
+  const port =
+    profile.serverPort !== undefined && isServerPort(profile.serverPort)
+      ? profile.serverPort
+      : undefined;
+  return { host, port };
+}
+
+/**
+ * Launcher features the version meta may gate arguments on. Anything absent
+ * counts as false, which is what keeps unsupported modes switched off.
+ *
+ * Of quick play only the multiplayer half is ever on: it is how a version from
+ * 1.20 on is told which server to join. The log file `--quickPlayPath` asks for
+ * is something this launcher never reads, so it is never asked for.
+ */
+function launchFeatures(
+  hasCustomResolution: boolean,
+  joinsByQuickPlay: boolean,
+): Record<string, boolean> {
+  return {
+    is_demo_user: false,
+    has_custom_resolution: hasCustomResolution,
+    has_quick_plays_support: false,
+    is_quick_play_singleplayer: false,
+    [JOINS_BY_QUICK_PLAY]: joinsByQuickPlay,
+    is_quick_play_realms: false,
+  };
+}
+
+const classpathSeparator = (): string => (process.platform === 'win32' ? ';' : ':');
+
+/** What the placeholders in a version's own arguments stand for. */
+function templateVariables(
+  { profile, meta, session, folders, classpath, gameAssets, launcherVersion }: GameCommand,
+  server: JoinedServer | null,
+  resolution: WindowSize | null,
+): Record<string, string> {
+  const { username, uuid, accessToken, accountType } = session;
+  return {
+    auth_player_name: username,
+    // The Minecraft version, not the merged profile id. Forge and NeoForge
+    // build `-DignoreList=client-extra,${version_name}.jar` out of this to keep
+    // the *vanilla* jar off the module path, and that jar is named after the
+    // Minecraft version. Using the profile id here launches a modded instance
+    // that loads the unpatched client alongside the patched one.
+    version_name: profile.minecraftVersion,
+    game_directory: folders.gameDir,
+    assets_root: folders.assetsDir,
+    assets_index_name: meta.assetIndex.id,
+    auth_uuid: uuid,
+    auth_access_token: accessToken,
+    // The three the versions up to 1.7.2 are started with. They take the token
+    // and the profile as one argument, find their assets by name in a folder of
+    // their own, and — up to 1.8.9 — expect a JSON object of account properties
+    // where an empty string is not one.
+    auth_session: accessToken === '0' ? '-' : `token:${accessToken}:${uuid}`,
+    game_assets: gameAssets,
+    user_properties: '{}',
+    clientid: '',
+    auth_xuid: '',
+    user_type: accountType === 'microsoft' ? 'msa' : 'legacy',
+    version_type: meta.type,
+    natives_directory: folders.nativesDir,
+    launcher_name: 'raven-forge',
+    // The build's own version, not a literal that stops being true the first
+    // time package.json is bumped without this line.
+    launcher_version: launcherVersion,
+    classpath: classpath.join(classpathSeparator()),
+    // Forge and NeoForge assemble an absolute `--module-path` from these two.
+    // Leaving them out substitutes the empty string and the game dies with a
+    // module-resolution error that names none of this.
+    library_directory: folders.librariesDir,
+    classpath_separator: classpathSeparator(),
+    // Resolution. The defaults are the game's own, and are what the feature
+    // gate above leaves unused: with no custom size these variables are never
+    // substituted into anything.
+    resolution_width: String(resolution?.width ?? 854),
+    resolution_height: String(resolution?.height ?? 480),
+    // Likewise unused unless the feature is on, which it is only with a server.
+    quickPlayMultiplayer: server === null ? '' : quickPlayAddress(server.host, server.port),
+  };
+}
+
+/** What the JVM is told, up to the main class. */
+function jvmArguments(
+  { profile, meta, folders, log4jConfig }: GameCommand,
+  features: Record<string, boolean>,
+  vars: Record<string, string>,
+): string[] {
+  const args: string[] = [
+    `-Xmx${profile.allocatedRamMb}M`,
+    `-Xms${Math.min(profile.allocatedRamMb, 512)}M`,
+    `-Djava.library.path=${folders.nativesDir}`,
+    '-Dminecraft.launcher.brand=raven-forge',
+  ];
+
+  // Ahead of the version's own arguments and the profile's, because the last
+  // `-D` for a property is the one the JVM keeps: a loader or a player that
+  // names a logging configuration of their own still gets it.
+  if (log4jConfig) args.push(log4jConfig);
+
+  // Forge's first builds on its own bootstrap — both there are for 1.20.3, and
+  // the first for 1.20.4 — look for the libraries in a `libraries` folder under
+  // wherever they were started, unless this says otherwise. Mojang's launcher
+  // starts the game in the folder that has one; here the game is started in the
+  // profile's own, and those builds stopped on "Library directory: `libraries`
+  // does not exist". Every other Forge profile sets the property itself, to the
+  // same place, and being later on the line that is the one that counts.
+  if (profile.modLoader === 'forge') args.push(`-DlibraryDirectory=${folders.librariesDir}`);
+
+  if (meta.arguments?.jvm) {
+    args.push(...substituteVars(resolveConditionalArgs(meta.arguments.jvm, features), vars));
+  } else {
+    // Legacy fallback
+    args.push('-cp', vars.classpath);
+  }
+
+  // Custom JVM args from profile
+  if (profile.javaArgs) args.push(...splitArguments(profile.javaArgs));
+  return args;
+}
+
+/** What the game itself is told, after the main class. */
+function gameArguments(
+  { meta }: GameCommand,
+  features: Record<string, boolean>,
+  vars: Record<string, string>,
+  resolution: WindowSize | null,
+): string[] {
+  if (meta.arguments?.game) {
+    return substituteVars(resolveConditionalArgs(meta.arguments.game, features), vars);
+  }
+  if (!meta.minecraftArguments) return [];
+  // Legacy format
+  const args = substituteVars(meta.minecraftArguments.split(/\s+/), vars);
+  // The pre-1.13 argument string has no conditional section, so nothing in it
+  // ever carried the resolution — the feature flag above reaches modern
+  // metas only. Without this the setting silently does nothing on the older
+  // versions, which are exactly the ones people run in a small window.
+  if (resolution) {
+    args.push('--width', String(resolution.width), '--height', String(resolution.height));
+  }
+  return args;
+}
+
+/** The arguments a game is started with: the JVM's, the main class, the game's. */
+export function launchArguments(command: GameCommand): string[] {
+  const { profile, meta } = command;
+  const resolution = customResolution(profile.windowWidth, profile.windowHeight);
+  const server = serverToJoin(profile, command.quickConnect);
+  const joinsByQuickPlay = server !== null && takesQuickPlayMultiplayer(meta.arguments?.game);
+  const features = launchFeatures(resolution !== null, joinsByQuickPlay);
+  const vars = templateVariables(command, server, resolution);
+
+  const args = [
+    ...jvmArguments(command, features, vars),
+    meta.mainClass,
+    ...gameArguments(command, features, vars, resolution),
+  ];
+
+  // Quick connect on a version from before 1.20. A later one was told above,
+  // by the argument it lists for it, and would take these two without a word
+  // and join nothing.
+  if (server !== null && !joinsByQuickPlay) {
+    args.push('--server', server.host);
+    if (server.port !== undefined) args.push('--port', String(server.port));
+  }
+  return args;
 }
