@@ -53,6 +53,7 @@
 # ── Code execution ────────────────────────────────────────────────────────────
 # Builds the argv the JVM is spawned with, and unpacks archives to disk.
 /src/core/minecraft/game-launcher.ts @pavlojs
+/src/core/minecraft/launch-args.ts @pavlojs
 /src/core/minecraft/asset-downloader.ts @pavlojs
 /src/core/util/zip-read.ts @pavlojs
 /src/core/packs/mrpack.ts @pavlojs
