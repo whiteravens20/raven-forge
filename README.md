@@ -54,6 +54,8 @@ The window opens in your system's language if that is Polish, and in English oth
 2. **Profiles → New profile**, and say where it comes from: a White Ravens pack, a modpack found on Modrinth, a `.mrpack` file or a link, or an empty profile of your own.
 3. **Home → PLAY.** The first start fetches what the profile still needs: Java, Minecraft and the loader.
 
+If Raven Forge is useful to you, a ⭐ on GitHub helps other people find it.
+
 ## What It Does
 
 - **Server packs that stay in sync** — a profile follows a manifest the server publishes; Sync or Play brings what changed, checked against its signature and hashes
