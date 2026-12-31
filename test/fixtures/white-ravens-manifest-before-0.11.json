@@ -1,0 +1,9 @@
+{
+  "manifestVersion": 2,
+  "serverName": "Signature fixture",
+  "minecraftVersion": "1.21.1",
+  "modLoader": "neoforge",
+  "modLoaderVersion": "21.1.200",
+  "mods": [],
+  "signature": "AYqJnNi6hDnbdj1z+JAYwMGVt66uHr63BlDbizUBQ3SJ6a2JEEPMaacwWDjd7LGeDzkP8SRzG7sAD6bfknVcBw=="
+}

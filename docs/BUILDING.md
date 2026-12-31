@@ -100,7 +100,7 @@ regenerate it after an Electron bump. Note that `strings` matters as much as
 
 ## Code signing
 
-Two separate systems — Authenticode for the Windows installer, Ed25519 for mod manifests. Both are documented in **[SIGNING.md](SIGNING.md)**.
+Two separate systems — Authenticode for the Windows installer, detached signatures for mod manifests. Both are documented in **[SIGNING.md](SIGNING.md)**.
 
 Short version for the installer: add `WIN_CSC_LINK` (base64 of your `.pfx`) and `WIN_CSC_KEY_PASSWORD` as repository secrets and the release workflow signs the `.exe`. Without them the build still succeeds and produces an **unsigned** installer — check the artefacts rather than assuming.
 

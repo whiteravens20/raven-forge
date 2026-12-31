@@ -120,7 +120,7 @@ import type {
 import { AuthServersUnreachableError } from '../core/auth/auth-errors';
 import { isConnectionFailure } from '../core/net/connection-failure';
 import { refusalOf } from '../core/util/refusal';
-import { trustedKeyRing } from '../shared/branding';
+import { isRetiredKey, trustedKeyRing } from '../shared/branding';
 import { isEd25519PublicKey } from '../shared/trusted-key';
 
 /** Log tail limits — enough to diagnose a crash, small enough to ship over IPC. */
@@ -399,6 +399,9 @@ export function registerAllIpcHandlers(): void {
       // checked them, and has to take those as they are.
       if (!isEd25519PublicKey(key.publicKey)) {
         return fail('That is not an Ed25519 public key — it has to be 32 bytes in base64');
+      }
+      if (isRetiredKey(key.publicKey)) {
+        return fail('White Ravens no longer signs with that key, so it verifies nothing');
       }
       const settings = await getSettings();
       // Against the whole ring, built-in key included. Stored a second time,

@@ -1,10 +1,14 @@
 // Copyright (C) 2026 White Ravens. AGPL-3.0-only with an additional term; see LICENSE and NOTICE.
 
+import { generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 import nacl from 'tweetnacl';
 import { encodeBase64, decodeUTF8 } from 'tweetnacl-util';
-import { canonicalize } from '../src/core/updater/canonical';
+import { canonicalize, hybridMessage } from '../src/core/updater/canonical';
 import {
+  verifyHybridSignature,
   verifyManifestSignature,
   assertManifestTrusted,
 } from '../src/core/updater/manifest-verify';
@@ -12,6 +16,7 @@ import {
   BUILT_IN_KEYS,
   WHITE_RAVENS_PUBLIC_KEY,
   isFirstPartyManifestUrl,
+  isRetiredKey,
   trustedKeyRing,
 } from '../src/shared/branding';
 import { isLoopbackUrl, isSecureContentUrl } from '../src/shared/content-url';
@@ -116,6 +121,91 @@ describe('verifyManifestSignature', () => {
       valid: false,
       error: 'Signature does not match the White Ravens key',
     });
+  });
+});
+
+describe('verifyHybridSignature', () => {
+  const mlDsa = generateKeyPairSync('ml-dsa-65');
+  const key = {
+    ed25519: encodeBase64(pair.publicKey),
+    mlDsa65: mlDsa.publicKey
+      .export({ type: 'spki', format: 'der' })
+      .subarray(-1952)
+      .toString('base64'),
+  };
+
+  function halves(content: Record<string, unknown>): { ed25519: string; mlDsa65: string } {
+    const message = Buffer.from(hybridMessage(content));
+    return {
+      ed25519: encodeBase64(nacl.sign.detached(message, pair.secretKey)),
+      mlDsa65: cryptoSign(null, message, mlDsa.privateKey).toString('base64'),
+    };
+  }
+  const hybridSignature = halves(manifest);
+  const elsewhere = halves({ ...manifest, serverName: 'Another' });
+
+  it('holds when both halves do, whatever `signature` says', () => {
+    expect(verifyHybridSignature({ ...manifest, hybridSignature }, key)).toBe(true);
+    expect(verifyHybridSignature({ ...manifest, hybridSignature, signature: 'x' }, key)).toBe(true);
+  });
+
+  it('does not hold over a manifest that changed', () => {
+    const mods = [{ ...manifest.mods[0], url: 'https://evil/x.jar' }];
+    expect(verifyHybridSignature({ ...manifest, mods, hybridSignature }, key)).toBe(false);
+  });
+
+  it.each([
+    ['a wrong Ed25519 half', { ...hybridSignature, ed25519: elsewhere.ed25519 }],
+    ['a wrong ML-DSA half', { ...hybridSignature, mlDsa65: elsewhere.mlDsa65 }],
+    ['no Ed25519 half', { mlDsa65: hybridSignature.mlDsa65 }],
+    ['no ML-DSA half', { ed25519: hybridSignature.ed25519 }],
+    ['an empty ML-DSA half', { ...hybridSignature, mlDsa65: '' }],
+    ['a half that is not base64', { ...hybridSignature, mlDsa65: '!!!' }],
+    ['the halves swapped', { ed25519: hybridSignature.mlDsa65, mlDsa65: hybridSignature.ed25519 }],
+    ['a string', hybridSignature.ed25519],
+    ['null', null],
+    ['nothing', undefined],
+  ])('is not satisfied by %s', (_what, forged) => {
+    expect(verifyHybridSignature({ ...manifest, hybridSignature: forged }, key)).toBe(false);
+  });
+});
+
+describe('a manifest signed by raven-packs with the real keys', () => {
+  // Made by `scripts/sign.mjs` there. They are what says that the keys compiled
+  // in here are the ones the packs are signed with, and that both sides agree on
+  // the bytes. Empty packs, because such a signature stays good for ever.
+  const read = (name: string) =>
+    JSON.parse(readFileSync(path.join(__dirname, 'fixtures', name), 'utf8')) as Record<
+      string,
+      unknown
+    >;
+  const real = read('white-ravens-manifest.json');
+  const before = read('white-ravens-manifest-before-0.11.json');
+  const retired = 'N/xfUD4XtQ8KMV2weZ8hglLoaYkqTdlFpTngu3p/nA8=';
+  const addedByHand = [{ name: 'Old', publicKey: retired, addedAt: '2026-01-01T00:00:00.000Z' }];
+
+  it('verifies as first-party', () => {
+    expect(verifyManifestSignature(real, [], true)).toEqual({
+      signed: true,
+      valid: true,
+      signerName: 'White Ravens',
+    });
+  });
+
+  it('is refused as first-party when only the old signature is there', () => {
+    expect(verifyManifestSignature(before, addedByHand, true)).toMatchObject({
+      signed: true,
+      valid: false,
+    });
+  });
+
+  it('is not vouched for by the retired key anywhere, not even added by hand', () => {
+    expect(verifyManifestSignature(before, addedByHand)).toMatchObject({
+      signed: true,
+      valid: false,
+    });
+    expect(isRetiredKey(retired)).toBe(true);
+    expect(isRetiredKey(WHITE_RAVENS_PUBLIC_KEY)).toBe(false);
   });
 });
 

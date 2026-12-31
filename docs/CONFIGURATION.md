@@ -100,8 +100,8 @@ doubles as a working reference for each format:
 | Pack catalogue                          | `https://whiteravens20.github.io/raven-packs/packs.json`                     |
 | Profile manifest (White Ravens Classic) | `https://whiteravens20.github.io/raven-packs/ravenclassic/manifest.json`     |
 
-Manifests published there are Ed25519-signed, and the White Ravens public key is
-compiled into the launcher, so those packs read **Verified** with nothing to
+Manifests published there are signed with Ed25519 and the post-quantum ML-DSA-65,
+and both White Ravens public keys are compiled into the launcher, so those packs read **Verified** with nothing to
 configure. It is shipped rather than downloaded on purpose: a key fetched
 alongside the manifest it vouches for proves nothing, because whoever can
 rewrite one can rewrite the other.

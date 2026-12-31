@@ -15,7 +15,13 @@ import { DataFolderCard } from '@components/DataFolderCard';
 import { StorageMap } from '@components/StorageMap';
 import { Spinner } from '@components/ui/Spinner';
 import { failureText, LOCALE_NAMES, asLocale, useLocale, useT } from '@renderer/i18n';
-import { RELEASES_URL, isBuiltInKey, releaseNotesUrl, trustedKeyRing } from '@shared/branding';
+import {
+  RELEASES_URL,
+  isBuiltInKey,
+  isRetiredKey,
+  releaseNotesUrl,
+  trustedKeyRing,
+} from '@shared/branding';
 import { EXAMPLE_PUBLIC_KEY, isEd25519PublicKey } from '@shared/trusted-key';
 import { LOCALES } from '@shared/locale';
 import type { ThemeMode, LauncherBehaviorOnLaunch, UpdateCheck } from '@shared/ipc-types';
@@ -83,10 +89,14 @@ export function SettingsPage() {
     const name = newKeyName.trim();
     const publicKey = newKeyValue.trim();
     if (!name || !publicKey) return;
-    // Both refused here first, in the player's language. The main process
-    // checks the same two things and can only say so in English.
+    // All refused here first, in the player's language. The main process
+    // checks the same things and can only say so in English.
     if (!isEd25519PublicKey(publicKey)) {
       setKeyError(t('settings.trustedKeyInvalid'));
+      return;
+    }
+    if (isRetiredKey(publicKey)) {
+      setKeyError(t('settings.trustedKeyRetired'));
       return;
     }
     if (trustedKeyRing(settings.trustedPublicKeys).some((k) => k.publicKey === publicKey)) {
@@ -255,6 +265,9 @@ export function SettingsPage() {
                     <p className="mt-1 text-xs text-rf-danger">
                       {t('settings.trustedKeyUnusable')}
                     </p>
+                  )}
+                  {isRetiredKey(key.publicKey) && (
+                    <p className="mt-1 text-xs text-rf-danger">{t('settings.trustedKeyRetired')}</p>
                   )}
                 </div>
                 {!builtIn && (

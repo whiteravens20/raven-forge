@@ -1,14 +1,65 @@
 // Copyright (C) 2026 White Ravens. AGPL-3.0-only with an additional term; see LICENSE and NOTICE.
 
+import { createPublicKey, verify } from 'node:crypto';
 import nacl from 'tweetnacl';
 import { decodeBase64, decodeUTF8 } from 'tweetnacl-util';
 import { log } from '../../main/logger';
-import { BUILT_IN_KEYS, trustedKeyRing } from '../../shared/branding';
+import {
+  WHITE_RAVENS_ML_DSA_65_KEY,
+  WHITE_RAVENS_PUBLIC_KEY,
+  isRetiredKey,
+} from '../../shared/branding';
 import type { ManifestVerification, TrustedKey } from '../../shared/ipc-types';
-import { canonicalize, type SignedManifest } from './canonical';
+import { hybridSignatureSchema } from '../../shared/manifest-schema';
+import { canonicalize, hybridMessage, type SignedManifest } from './canonical';
+
+/** Both public keys of one publisher, in base64. */
+export interface HybridPublicKey {
+  ed25519: string;
+  mlDsa65: string;
+}
+
+const WHITE_RAVENS_KEY: HybridPublicKey = {
+  ed25519: WHITE_RAVENS_PUBLIC_KEY,
+  mlDsa65: WHITE_RAVENS_ML_DSA_65_KEY,
+};
+
+// What comes before the 1952 bytes of an ML-DSA-65 key in the wrapper OpenSSL
+// and BoringSSL read (SubjectPublicKeyInfo, RFC 9881).
+const ML_DSA_65_SPKI = Buffer.from('308207b2300b0609608648016503040312038207a100', 'hex');
 
 /**
- * Check a manifest's Ed25519 signature against the trusted keys.
+ * Whether `hybridSignature` holds: Ed25519 *and* ML-DSA-65, over the same bytes.
+ *
+ * One of the two is not half a pass. The pair is there for the day one of the
+ * algorithms is broken, and on that day a forger brings exactly one good half.
+ */
+export function verifyHybridSignature(manifest: SignedManifest, key: HybridPublicKey): boolean {
+  const signature = hybridSignatureSchema.safeParse(manifest.hybridSignature);
+  if (!signature.success) return false;
+  const message = Buffer.from(hybridMessage(manifest), 'utf8');
+  try {
+    const mlDsa65 = createPublicKey({
+      key: Buffer.concat([ML_DSA_65_SPKI, decodeBase64(key.mlDsa65)]),
+      format: 'der',
+      type: 'spki',
+    });
+    return (
+      nacl.sign.detached.verify(
+        message,
+        decodeBase64(signature.data.ed25519),
+        decodeBase64(key.ed25519),
+      ) && verify(null, message, mlDsa65, decodeBase64(signature.data.mlDsa65))
+    );
+  } catch (err) {
+    log.warn(`Could not check the hybrid signature: ${err}`);
+    return false;
+  }
+}
+
+/**
+ * Check a manifest's signatures: the White Ravens one, which takes two
+ * algorithms, and the Ed25519 `signature` against the keys the player trusts.
  *
  * Pure, synchronous, and takes the manifest *object* rather than a URL. The
  * version that fetched its own copy could only ever report on bytes nobody
@@ -28,23 +79,31 @@ export function verifyManifestSignature(
   trustedKeys: TrustedKey[],
   firstParty = false,
 ): ManifestVerification {
-  if (!manifest.signature) return { signed: false, valid: false };
+  if (!manifest.signature && !manifest.hybridSignature) return { signed: false, valid: false };
 
-  let signatureBytes: Uint8Array;
-  try {
-    signatureBytes = decodeBase64(manifest.signature);
-  } catch {
-    return { signed: true, valid: false, error: 'Signature is not valid base64' };
+  if (verifyHybridSignature(manifest, WHITE_RAVENS_KEY)) {
+    log.info('Manifest signature verified against the White Ravens key');
+    return { signed: true, valid: true, signerName: 'White Ravens' };
   }
-
   // A manifest from the White Ravens packs site is checked against the key
   // that ships with the launcher and no other. It used to be checked against
   // the whole ring, so a key the player had been talked into adding vouched for
   // first-party packs too — which is the one thing "held to the built-in key"
   // was written to rule out.
-  const keys = firstParty ? BUILT_IN_KEYS : trustedKeyRing(trustedKeys);
+  if (firstParty) {
+    return { signed: true, valid: false, error: 'Signature does not match the White Ravens key' };
+  }
+
+  let signatureBytes: Uint8Array;
+  try {
+    signatureBytes = decodeBase64(manifest.signature ?? '');
+  } catch {
+    return { signed: true, valid: false, error: 'Signature is not valid base64' };
+  }
+
   const message = decodeUTF8(canonicalize(manifest));
-  for (const key of keys) {
+  for (const key of trustedKeys) {
+    if (isRetiredKey(key.publicKey)) continue;
     try {
       if (nacl.sign.detached.verify(message, signatureBytes, decodeBase64(key.publicKey))) {
         log.info(`Manifest signature verified against trusted key: ${key.name}`);
@@ -58,9 +117,7 @@ export function verifyManifestSignature(
   return {
     signed: true,
     valid: false,
-    error: firstParty
-      ? 'Signature does not match the White Ravens key'
-      : 'Signature does not match any trusted public key',
+    error: 'Signature does not match any trusted public key',
   };
 }
 

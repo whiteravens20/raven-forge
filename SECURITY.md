@@ -76,6 +76,8 @@ download.
   their contents are acted on (`src/core/updater/manifest-verify.ts`). The
   signature covers a canonical JSON form of the whole manifest with keys sorted
   **recursively** — see [`docs/MANIFEST-SCHEMA.md`](docs/MANIFEST-SCHEMA.md).
+  White Ravens' own packs are signed with Ed25519 and the post-quantum ML-DSA-65
+  together, and both signatures have to hold.
 - **Which key counts depends on where the manifest came from.** One from the
   White Ravens packs site is held to the key compiled into the launcher, and to
   no other: it must verify, on every install, whatever is in Settings. Any other

@@ -12,6 +12,7 @@
 
 export interface SignedManifest {
   signature?: string;
+  hybridSignature?: unknown;
   [key: string]: unknown;
 }
 
@@ -42,4 +43,14 @@ export function canonicalize(manifest: SignedManifest): string {
   };
 
   return JSON.stringify(sortValue(rest));
+}
+
+/**
+ * What both halves of `hybridSignature` are computed over: the manifest with
+ * neither signature in it. `signature` covers `hybridSignature` too, because
+ * launchers before 0.11 leave out nothing but `signature` itself.
+ */
+export function hybridMessage(manifest: SignedManifest): string {
+  const { hybridSignature: _hybridSignature, ...rest } = manifest;
+  return canonicalize(rest);
 }

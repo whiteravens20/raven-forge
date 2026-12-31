@@ -134,6 +134,15 @@ const configFileEntrySchema = z.object({
   ...integrityFields,
 });
 
+/**
+ * What White Ravens signs its packs with, both halves in base64: Ed25519 and
+ * the post-quantum ML-DSA-65 over the same bytes (`hybridMessage`).
+ */
+export const hybridSignatureSchema = z.object({
+  ed25519: z.string(),
+  mlDsa65: z.string(),
+});
+
 export const modManifestSchema = z.object({
   manifestVersion: z.literal(2),
   serverName: z.string().min(1),
@@ -164,6 +173,7 @@ export const modManifestSchema = z.object({
   configFiles: z.array(configFileEntrySchema).default([]),
   // Optional Ed25519 signature (base64-encoded)
   signature: z.string().optional(),
+  hybridSignature: hybridSignatureSchema.optional(),
 });
 
 // ── TypeScript types derived from Zod schemas ─────────────

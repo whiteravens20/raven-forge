@@ -6,7 +6,7 @@ and solve different problems:
 |                   | Installer signing                                | Manifest signing                                         |
 | ----------------- | ------------------------------------------------ | -------------------------------------------------------- |
 | **Protects**      | the launcher binary a user downloads             | the mod list a launcher installs                         |
-| **Scheme**        | Authenticode (Windows), X.509                    | Ed25519 detached signature                               |
+| **Scheme**        | Authenticode (Windows), X.509                    | Ed25519; White Ravens packs: Ed25519 and ML-DSA-65       |
 | **Key holder**    | the launcher maintainer                          | the server/pack admin                                    |
 | **Verified by**   | Windows / SmartScreen at install time            | the launcher at sync time                                |
 | **Configured in** | `electron-builder.config.js`, release CI secrets | Settings → Trusted keys, for every profile               |
@@ -142,7 +142,7 @@ refuses to run the app at all. Contributions adding this are welcome; see
 
 ---
 
-## 4. Manifest signing (Ed25519)
+## 4. Manifest signing
 
 Server and pack admins sign their manifest so players can confirm the mod list
 came from them. Tooling lives in the
@@ -153,14 +153,33 @@ node scripts/keygen.mjs ravenpacks       # → keys/ravenpacks.{key,pub}
 node scripts/sign.mjs dist/<slug>/manifest.json keys/ravenpacks.key
 ```
 
-Distribute the `.pub` value; players paste it under **Settings → Trusted Keys**.
-White Ravens' own key is the exception — it is compiled into the launcher at
-`src/shared/branding.ts`, so first-party packs verify with nothing pasted.
-Rotating it is therefore a launcher release, which is the cost of not shipping a
-key players have to fetch from the same place as the manifest.
+That is an Ed25519 key. Distribute the `.pub` value; players paste it under
+**Settings → Trusted Keys**.
 
-Keep the `.key` file secret (`chmod 600`, gitignored, never committed) and store
-it in CI as `PACK_SIGNING_KEY`.
+### The White Ravens key
+
+White Ravens' own key is compiled into the launcher at `src/shared/branding.ts`,
+so first-party packs verify with nothing pasted. It is two keys used together:
+Ed25519 and the post-quantum ML-DSA-65 (FIPS 204). Such a manifest carries
+`hybridSignature`, and both halves have to hold. Ed25519 alone would do for as
+long as nobody can break it; NIST withdraws it for new signatures at the end
+of 2027. ML-DSA-65 alone would rest on an algorithm that is still young.
+
+```bash
+node scripts/keygen.mjs ravenpacks --hybrid   # → keys/ravenpacks.hybrid.{key,pub}
+node scripts/sign.mjs dist/<slug>/manifest.json keys/ravenpacks.key --hybrid keys/ravenpacks.hybrid.key
+```
+
+The launcher checks ML-DSA-65 with `node:crypto`, which in Electron is
+BoringSSL; the packs are signed with OpenSSL.
+
+White Ravens packs keep the plain `signature` as well, made with the key from
+before 0.11. Launchers up to 0.10 know nothing else. From 0.11 on that key is
+retired: it vouches for nothing, and Settings refuses to add it.
+
+Keep the `.key` files secret (`chmod 600`, gitignored, never committed) and store
+them in CI as `PACK_SIGNING_KEY` and, for the hybrid one,
+`PACK_HYBRID_SIGNING_KEY`.
 
 The format and the canonicalization rules are specified in
 [MANIFEST-SCHEMA.md](MANIFEST-SCHEMA.md). Two properties matter operationally:
@@ -190,3 +209,10 @@ There is no revocation mechanism. Rotating means: generate a new pair, re-sign
 every manifest, publish the new public key, and tell players to replace the old
 one. Players who do not update will see "Signature does not match any trusted
 public key" — a failure that is loud by design.
+
+Rotating the White Ravens key takes a launcher release, which is the cost of not
+shipping a key players have to fetch from the same place as the manifest. The
+order matters: first publish the packs with the new signature next to the old
+one, then release the launcher that asks for it. The other way round the new
+launcher refuses every White Ravens pack. Name the old key in `isRetiredKey`
+(`src/shared/branding.ts`), and sign both fixtures in `test/fixtures/` again.

@@ -78,7 +78,7 @@ The whole list is in [docs/FEATURES.md](docs/FEATURES.md).
 
 The launcher is a desktop app in two parts. The window is a sandboxed page that holds no secrets: it asks the main process for everything over a typed set of channels, and whatever touches the disk, your account or a download happens there. Each profile is a folder of its own, while Minecraft's files, the loaders and the Java runtimes are downloaded once and shared.
 
-A profile can follow a manifest, a file a server publishes at an address that names the Minecraft version, the loader and every mod with its hash. At every Sync and every Play the launcher reads it, checks its Ed25519 signature, compares it with what is installed, downloads what changed and refuses any file whose hash does not match. White Ravens' own key is compiled into the launcher, and a pack of ours that fails the check is refused. Any other signature is reported until you add a key of your own, and enforced from then on. A `.mrpack` is turned into the same kind of list and goes the same way, once.
+A profile can follow a manifest, a file a server publishes at an address that names the Minecraft version, the loader and every mod with its hash. At every Sync and every Play the launcher reads it, checks its signature, compares it with what is installed, downloads what changed and refuses any file whose hash does not match. White Ravens' own key is compiled into the launcher, and a pack of ours that fails the check is refused; our packs carry a post-quantum signature (ML-DSA-65) next to the Ed25519 one, and both have to hold. Any other signature is reported until you add a key of your own, and enforced from then on. A `.mrpack` is turned into the same kind of list and goes the same way, once.
 
 You sign in on Microsoft's page, in a window of its own. The tokens that come back go into the system's credential store, or, where there is none, into a file only your user can read, and the Accounts page says so. The game then runs as its own Java process, and its session token is taken out of everything the launcher logs.
 
@@ -103,7 +103,7 @@ You sign in on Microsoft's page, in a window of its own. The tokens that come ba
 
 ## Development
 
-Node.js 24 or newer, npm 11 or newer, and a C++ toolchain for the one native module:
+Node.js 24.6 or newer, npm 11 or newer, and a C++ toolchain for the one native module:
 
 ```bash
 git clone https://github.com/whiteravens20/raven-forge.git

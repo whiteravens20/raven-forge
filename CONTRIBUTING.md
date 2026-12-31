@@ -121,7 +121,7 @@ src/
 │   ├── news/       # News + announcement feeds
 │   ├── packs/      # .mrpack reader, pack catalogue, profile-from-pack install
 │   ├── profiles/   # Profile CRUD + import/export
-│   ├── updater/    # electron-updater + Ed25519 manifest verification
+│   ├── updater/    # electron-updater + manifest signature verification
 │   └── util/       # Atomic writes, cancellation, per-file serialization, path containment
 └── shared/         # Types shared between main + renderer
     ├── ipc-types.ts    # the channel contract

@@ -474,6 +474,15 @@ describe('settings:add-trusted-key', () => {
     expect((await call<GlobalSettings>('settings:get')).data?.trustedPublicKeys).toEqual([]);
   });
 
+  it('refuses the key White Ravens signed with before', async () => {
+    const result = await call<GlobalSettings>(
+      'settings:add-trusted-key',
+      key('N/xfUD4XtQ8KMV2weZ8hglLoaYkqTdlFpTngu3p/nA8='),
+    );
+    expect(result.success).toBe(false);
+    expect((await call<GlobalSettings>('settings:get')).data?.trustedPublicKeys).toEqual([]);
+  });
+
   it('does not report a key with no name as stored', async () => {
     const result = await call<GlobalSettings>('settings:add-trusted-key', key(real(), ''));
     expect(result.success).toBe(false);

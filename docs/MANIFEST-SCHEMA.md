@@ -1,6 +1,6 @@
 # Server Mod Manifest — Schema v2
 
-Server admins publish a JSON manifest at a stable HTTPS URL — plain HTTP is taken only from an address on the player's own computer, since a manifest fetched over it could be changed on the way. The launcher fetches it, validates it against the [Zod schema](../src/shared/manifest-schema.ts), checks its Ed25519 signature, and reconciles the listed mods/shaders/resource packs against the per-profile `installed.lock`.
+Server admins publish a JSON manifest at a stable HTTPS URL — plain HTTP is taken only from an address on the player's own computer, since a manifest fetched over it could be changed on the way. The launcher fetches it, validates it against the [Zod schema](../src/shared/manifest-schema.ts), checks its signature, and reconciles the listed mods/shaders/resource packs against the per-profile `installed.lock`.
 
 ## Top-level shape
 
@@ -16,7 +16,8 @@ Server admins publish a JSON manifest at a stable HTTPS URL — plain HTTP is ta
   "resourcePacks": [],
   "shaders": [],
   "configFiles": [],
-  "signature": "base64 Ed25519 signature (optional)"
+  "signature": "base64 Ed25519 signature (optional)",
+  "hybridSignature": { "ed25519": "base64", "mlDsa65": "base64" }
 }
 ```
 
@@ -130,10 +131,16 @@ on the exact document that is about to be installed and before anything is
 downloaded — not in a separate fetch, which would only ever report on bytes
 nobody installed.
 
-The key ring is the user's `Settings → Trusted Keys` plus the **White Ravens
-publisher key compiled into the launcher**, which is why a first-party pack
-reads "Verified" on an install where nothing has been configured — and why one
-that fails to verify is refused there too.
+The key ring is the user's `Settings → Trusted Keys`. White Ravens packs are not
+checked against it: they carry `hybridSignature`, which is checked against the
+**White Ravens publisher key compiled into the launcher**. That is why a
+first-party pack reads "Verified" on an install where nothing has been
+configured — and why one that fails to verify is refused there too.
+
+`hybridSignature` holds two signatures over the same bytes, Ed25519 and the
+post-quantum ML-DSA-65 (FIPS 204), and both have to verify. It is for White
+Ravens' own packs: the launcher has no other key of that kind and players cannot
+add one, so a pack of your own needs only `signature`.
 
 What happens next depends on where the manifest came from and on whether the
 user trusts any key:
@@ -151,7 +158,7 @@ tampered with in transit, or it is not ours. Configuring a trusted key of your
 own extends the same treatment to everything else.
 
 Refusing the unsigned case is the point of the scheme: if deleting the
-`signature` field were enough to skip the check, anyone able to rewrite the
+signature were enough to skip the check, anyone able to rewrite the
 manifest would simply delete it.
 
 ### Canonical form
@@ -162,6 +169,9 @@ The signed byte string is the manifest serialized as JSON with:
 2. object keys sorted **at every nesting level** (not just the top level),
 3. array order preserved,
 4. no insignificant whitespace.
+
+`hybridSignature` is computed over the same form with `hybridSignature` removed
+as well (`hybridMessage()`). `signature` covers it, so it is written last.
 
 The recursion is load-bearing. An earlier implementation used
 `JSON.stringify(rest, Object.keys(rest).sort())`; passing an array as the second
